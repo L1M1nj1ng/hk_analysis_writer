@@ -12,13 +12,31 @@ def _normalize_date_cols(df, start_col_idx):
     return df
 
 
+def _years_with_suffix(df, suffix):
+    years = set()
+    for col in df.columns:
+        if isinstance(col, str) and col.endswith(suffix):
+            try:
+                years.add(int(col[:4]))
+            except ValueError:
+                continue
+    return years
+
+
+def _append_unique(target, seen, items):
+    for item in items:
+        if item not in seen:
+            target.append(item)
+            seen.add(item)
+
+
 def run_quarterly_split(
     input_quarterly,
     input_cumulative,
     sheet_name,
     output_path,
-    start_year=2009,
-    end_year=2025,
+    start_year=None,
+    end_year=None,
     use_timestamp=True,
 ):
     """
@@ -32,6 +50,17 @@ def run_quarterly_split(
 
     # === 2) Load cumulative data (待拆分) ===
     df_cumulative = pd.read_excel(input_cumulative, sheet_name=sheet_name)
+
+    # === 2.1) Auto-detect year range if not provided ===
+    df_cumulative_norm = _normalize_date_cols(df_cumulative, start_col_idx=3)
+    h1_years_all = _years_with_suffix(df_cumulative_norm, "-06-30")
+    fy_years_all = _years_with_suffix(df_cumulative_norm, "-12-31")
+    report_years_all = sorted(h1_years_all | fy_years_all)
+
+    if start_year is None:
+        start_year = (min(report_years_all) - 1) if report_years_all else 2009
+    if end_year is None:
+        end_year = (max(report_years_all)) if report_years_all else 2025
 
     years = range(start_year, end_year + 1)
 
@@ -89,9 +118,18 @@ def run_quarterly_split(
             df_cumulative_1[q3_name] = pd.NA
             df_cumulative_1[q4_name] = pd.NA
 
-    cols_to_display_1 = ["代码", "二级行业", "是否日历年"] + [
-        f"{y}Q{q}" for y in years for q in range(1, 5)
-    ]
+    # === 3.1) 输出列（按可用累计列动态截断） ===
+    h1_years_1 = _years_with_suffix(df_cumulative_1, "-06-30")
+    fy_years_1 = _years_with_suffix(df_cumulative_1, "-12-31")
+    report_years_1 = sorted(h1_years_1 | fy_years_1)
+
+    cols_to_display_1 = ["代码", "二级行业", "是否日历年"]
+    seen = set(cols_to_display_1)
+    for year in report_years_1:
+        if year in h1_years_1:
+            _append_unique(cols_to_display_1, seen, [f"{year}Q1", f"{year}Q2"])
+        if year in fy_years_1:
+            _append_unique(cols_to_display_1, seen, [f"{year}Q3", f"{year}Q4"])
     df_final1 = df_cumulative_1[cols_to_display_1]
 
     # === 4) 是否日历年 = 3 ===
@@ -144,9 +182,17 @@ def run_quarterly_split(
             df_cumulative_3[q4_name] = pd.NA
             df_cumulative_3[q1_name] = pd.NA
 
+    h1_years_3 = _years_with_suffix(df_cumulative_3, "-06-30")
+    fy_years_3 = _years_with_suffix(df_cumulative_3, "-12-31")
+    report_years_3 = sorted(h1_years_3 | fy_years_3)
+
     cols_to_display_3 = ["代码", "二级行业", "是否日历年"]
-    for year in years:
-        cols_to_display_3.extend([f"{year}Q2", f"{year}Q3", f"{year}Q4", f"{year+1}Q1"])
+    seen = set(cols_to_display_3)
+    for year in report_years_3:
+        if year in h1_years_3:
+            _append_unique(cols_to_display_3, seen, [f"{year-1}Q2", f"{year-1}Q3"])
+        if year in fy_years_3:
+            _append_unique(cols_to_display_3, seen, [f"{year-1}Q2", f"{year-1}Q3", f"{year-1}Q4", f"{year}Q1"])
     df_final3 = df_cumulative_3[cols_to_display_3]
 
     # === 5) 是否日历年 = 4 ===
@@ -198,9 +244,17 @@ def run_quarterly_split(
             df_cumulative_4[q2_name] = pd.NA
             df_cumulative_4[q3_name] = pd.NA
 
+    h1_years_4 = _years_with_suffix(df_cumulative_4, "-06-30")
+    fy_years_4 = _years_with_suffix(df_cumulative_4, "-12-31")
+    report_years_4 = sorted(h1_years_4 | fy_years_4)
+
     cols_to_display_4 = ["代码", "二级行业", "是否日历年"]
-    for year in years:
-        cols_to_display_4.extend([f"{year-1}Q4", f"{year}Q1", f"{year}Q2", f"{year}Q3"])
+    seen = set(cols_to_display_4)
+    for year in report_years_4:
+        if year in h1_years_4:
+            _append_unique(cols_to_display_4, seen, [f"{year-1}Q4", f"{year}Q1"])
+        if year in fy_years_4:
+            _append_unique(cols_to_display_4, seen, [f"{year-1}Q4", f"{year}Q1", f"{year}Q2", f"{year}Q3"])
     df_final4 = df_cumulative_4[cols_to_display_4]
 
     # === 6) 是否日历年 = 2 ===
@@ -252,9 +306,17 @@ def run_quarterly_split(
             df_cumulative_2[q1_name] = pd.NA
             df_cumulative_2[q2_name] = pd.NA
 
+    h1_years_2 = _years_with_suffix(df_cumulative_2, "-06-30")
+    fy_years_2 = _years_with_suffix(df_cumulative_2, "-12-31")
+    report_years_2 = sorted(h1_years_2 | fy_years_2)
+
     cols_to_display_2 = ["代码", "二级行业", "是否日历年"]
-    for year in years:
-        cols_to_display_2.extend([f"{year-1}Q3", f"{year-1}Q4", f"{year}Q1", f"{year}Q2"])
+    seen = set(cols_to_display_2)
+    for year in report_years_2:
+        if year in h1_years_2:
+            _append_unique(cols_to_display_2, seen, [f"{year-1}Q3", f"{year-1}Q4"])
+        if year in fy_years_2:
+            _append_unique(cols_to_display_2, seen, [f"{year-1}Q3", f"{year-1}Q4", f"{year}Q1", f"{year}Q2"])
     df_final2 = df_cumulative_2[cols_to_display_2]
 
     # === 7) 合并输出 ===
