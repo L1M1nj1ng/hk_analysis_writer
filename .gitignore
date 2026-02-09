@@ -1,0 +1,11 @@
+# Jupyter
+.ipynb_checkpoints/
+
+# Data files
+*.xlsx
+*.xls
+*.csv
+*.parquet
+
+# Local outputs / datasets
+/20250901/
