@@ -137,7 +137,7 @@ python run_quarterly.py \
 - `Income.ipynb`：处理营业收入
 - `Return.ipynb`：处理归母净利润
 
-两个 notebook 都会调用 `quarterly_split.py` 中的核心函数，并通过手动修改配置项指定：
+两个 notebook 目前都已经整理成统一的辅助检查模板，会调用 `quarterly_split.py` 中的核心分层函数，并通过手动修改配置项指定：
 
 - 输入1路径
 - 输入2路径
@@ -145,6 +145,12 @@ python run_quarterly.py \
 - 输出路径
 - 年份范围
 - 是否附加时间戳
+
+notebook 当前的设计目标是：
+
+- 结构尽量轻量
+- 不保留历史运行输出
+- 只承担检查和临时分析职责
 
 ## notebook 是否保留
 
