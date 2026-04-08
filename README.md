@@ -74,7 +74,7 @@ flowchart LR
     M --> N["输出港股个股季度面板"]
 ```
 
-当前仓库里已经工程化完成的是“流量数据处理”主线；“存量数据处理”分支目前已完成结构预留，后续会继续从 notebook 形式抽象为独立模块。
+当前仓库里已经工程化完成的是“流量数据处理”主线；“存量数据处理”分支也已经完成净资产第一版模块化，核心文件位于 `stock/stock_quarterly.py`，辅助 notebook 位于 `stock/notebooks/NetAssets.ipynb`。
 
 存量数据分支的当前输入前提、净资产补全口径和后续优化方向，已经整理在 `stock/README.md` 中。
 

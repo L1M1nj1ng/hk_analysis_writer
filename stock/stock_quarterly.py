@@ -1,14 +1,260 @@
 """
-Utilities reserved for stock-data quarterly standardization.
+Utilities for stock-data quarterly standardization.
 
-This module is intentionally lightweight for now. It exists to reserve a
-dedicated location for balance-sheet / point-in-time metrics such as net
-assets, so they do not get mixed into the flow-data split pipeline.
+This module is designed for point-in-time metrics such as net assets.
+Unlike flow-data processing, stock-data processing maps report dates to
+standard quarter endpoints and fills missing quarters to build a
+consistent panel.
 """
 
+from __future__ import annotations
 
-def normalize_stock_quarterly(*args, **kwargs):
-    raise NotImplementedError(
-        "Stock-data quarterly processing is reserved in stock/stock_quarterly.py "
-        "and will be implemented when the net-asset workflow is migrated from notebook."
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+DEFAULT_INFO_COLS = ["代码", "二级行业", "是否日历年"]
+SUPPORTED_CALENDAR_TYPES = (1, 2, 3, 4)
+REPORT_DATE_TO_QUARTER = {
+    1: {"06-30": (0, 2), "12-31": (0, 4)},
+    2: {"06-30": (-1, 4), "12-31": (0, 2)},
+    3: {"06-30": (-1, 3), "12-31": (0, 1)},
+    4: {"06-30": (0, 1), "12-31": (0, 3)},
+}
+
+
+def safe_interpolate_with_zero_edge(row: pd.Series) -> np.ndarray:
+    """Fill gaps by preserving zero edges before linear interpolation."""
+    values = row.to_numpy(copy=True)
+    for idx in range(1, len(values) - 1):
+        if pd.isna(values[idx]):
+            left = values[idx - 1]
+            right = values[idx + 1]
+            if (left == 0 and not pd.isna(right)) or (right == 0 and not pd.isna(left)):
+                values[idx] = 0
+    return pd.Series(values).interpolate(method="linear", limit_direction="both").to_numpy()
+
+
+def load_stock_input(input_stock: str | Path, sheet_name: str) -> pd.DataFrame:
+    """Load the point-in-time source table from Excel."""
+    return pd.read_excel(input_stock, sheet_name=sheet_name)
+
+
+def _validate_stock_columns(df_stock: pd.DataFrame, info_cols: list[str]) -> None:
+    missing_cols = [col for col in info_cols if col not in df_stock.columns]
+    if missing_cols:
+        raise ValueError(f"Missing required stock-data columns: {missing_cols}")
+
+
+def _standardize_date_columns(df_stock: pd.DataFrame, info_cols: list[str]) -> pd.DataFrame:
+    """Normalize report-date columns after the info columns to YYYY-MM-DD."""
+    df_standardized = df_stock.copy()
+    report_cols = list(df_standardized.columns[len(info_cols) :])
+    rename_map = {}
+
+    for col in report_cols:
+        parsed = pd.to_datetime(col, errors="coerce")
+        if not pd.isna(parsed):
+            rename_map[col] = parsed.strftime("%Y-%m-%d")
+
+    return df_standardized.rename(columns=rename_map)
+
+
+def _get_report_date_columns(df_stock: pd.DataFrame, info_cols: list[str]) -> list[str]:
+    report_cols = []
+    for col in df_stock.columns[len(info_cols) :]:
+        if isinstance(col, str):
+            parsed = pd.to_datetime(col, errors="coerce")
+            if not pd.isna(parsed):
+                report_cols.append(parsed.strftime("%Y-%m-%d"))
+    return sorted(set(report_cols))
+
+
+def _map_report_date_to_quarter(report_date: str, calendar_type: int) -> str | None:
+    if calendar_type not in REPORT_DATE_TO_QUARTER:
+        return None
+
+    report_date = str(report_date)
+    if len(report_date) < 10:
+        return None
+
+    year = int(report_date[:4])
+    month_day = report_date[5:]
+    mapping = REPORT_DATE_TO_QUARTER[calendar_type].get(month_day)
+    if mapping is None:
+        return None
+
+    year_offset, quarter = mapping
+    return f"{year + year_offset}Q{quarter}"
+
+
+def _quarter_to_index(quarter_label: str) -> int:
+    year_str, quarter_str = quarter_label.split("Q")
+    return int(year_str) * 4 + int(quarter_str) - 1
+
+
+def _index_to_quarter(index: int) -> str:
+    year, quarter_offset = divmod(index, 4)
+    return f"{year}Q{quarter_offset + 1}"
+
+
+def _build_quarter_columns(
+    mapped_quarters: set[str],
+    start_year: int | None = None,
+    end_year: int | None = None,
+) -> list[str]:
+    if not mapped_quarters and start_year is None and end_year is None:
+        return []
+
+    if mapped_quarters:
+        min_index = min(_quarter_to_index(col) for col in mapped_quarters)
+        max_index = max(_quarter_to_index(col) for col in mapped_quarters)
+    else:
+        min_index = start_year * 4 if start_year is not None else None
+        max_index = end_year * 4 + 3 if end_year is not None else None
+
+    if start_year is not None:
+        min_index = start_year * 4
+    if end_year is not None:
+        max_index = end_year * 4 + 3
+
+    if min_index is None or max_index is None:
+        return []
+
+    return [_index_to_quarter(idx) for idx in range(min_index, max_index + 1)]
+
+
+def _prepare_quarter_frame(
+    df_subset: pd.DataFrame,
+    quarter_cols: list[str],
+    info_cols: list[str],
+) -> pd.DataFrame:
+    df_prepared = df_subset.copy()
+    for col in quarter_cols:
+        if col not in df_prepared.columns:
+            df_prepared[col] = pd.NA
+    return df_prepared[info_cols + quarter_cols]
+
+
+def _apply_stock_fill(df_stock_quarterly: pd.DataFrame, quarter_cols: list[str]) -> pd.DataFrame:
+    if not quarter_cols:
+        return df_stock_quarterly
+
+    df_filled = df_stock_quarterly.copy()
+    df_filled[quarter_cols] = df_filled[quarter_cols].where(pd.notna(df_filled[quarter_cols]), np.nan)
+    df_filled[quarter_cols] = df_filled[quarter_cols].astype(float)
+    df_filled[quarter_cols] = df_filled[quarter_cols].apply(
+        safe_interpolate_with_zero_edge,
+        axis=1,
+        result_type="broadcast",
     )
+    return df_filled
+
+
+def calculate_stock_quarterly_from_frame(
+    df_stock: pd.DataFrame,
+    start_year: int | None = None,
+    end_year: int | None = None,
+    info_cols: list[str] | None = None,
+) -> pd.DataFrame:
+    """Standardize stock-data rows into a quarterly panel."""
+    info_cols = list(info_cols or DEFAULT_INFO_COLS)
+    _validate_stock_columns(df_stock, info_cols)
+
+    df_standardized = _standardize_date_columns(df_stock, info_cols)
+    df_standardized["是否日历年"] = pd.to_numeric(df_standardized["是否日历年"], errors="coerce")
+
+    report_date_cols = _get_report_date_columns(df_standardized, info_cols)
+    mapped_quarters: set[str] = set()
+    subset_frames: list[pd.DataFrame] = []
+
+    for calendar_type in SUPPORTED_CALENDAR_TYPES:
+        df_subset = df_standardized[df_standardized["是否日历年"] == calendar_type].copy()
+        if df_subset.empty:
+            continue
+
+        for report_date in report_date_cols:
+            quarter_col = _map_report_date_to_quarter(report_date, calendar_type)
+            if quarter_col is None or report_date not in df_subset.columns:
+                continue
+            df_subset[quarter_col] = df_subset[report_date]
+            mapped_quarters.add(quarter_col)
+
+        subset_frames.append(df_subset)
+
+    quarter_cols = _build_quarter_columns(
+        mapped_quarters=mapped_quarters,
+        start_year=start_year,
+        end_year=end_year,
+    )
+
+    prepared_frames = [
+        _apply_stock_fill(_prepare_quarter_frame(df_subset, quarter_cols, info_cols), quarter_cols)
+        for df_subset in subset_frames
+    ]
+
+    if not prepared_frames:
+        return pd.DataFrame(columns=info_cols + quarter_cols)
+
+    return pd.concat(prepared_frames, axis=0, ignore_index=True)
+
+
+def calculate_stock_quarterly(
+    input_stock: str | Path,
+    sheet_name: str,
+    start_year: int | None = None,
+    end_year: int | None = None,
+    info_cols: list[str] | None = None,
+) -> pd.DataFrame:
+    """Load point-in-time stock data from Excel and standardize it."""
+    df_stock = load_stock_input(input_stock=input_stock, sheet_name=sheet_name)
+    return calculate_stock_quarterly_from_frame(
+        df_stock=df_stock,
+        start_year=start_year,
+        end_year=end_year,
+        info_cols=info_cols,
+    )
+
+
+def write_stock_quarterly_output(
+    df_stock_quarterly: pd.DataFrame,
+    output_path: str | Path,
+    use_timestamp: bool = True,
+) -> str:
+    """Write the standardized quarterly panel to Excel."""
+    output_path = Path(output_path)
+    final_path = output_path
+
+    if use_timestamp:
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        final_path = output_path.with_name(f"{output_path.stem}_{timestamp}{output_path.suffix}")
+
+    df_stock_quarterly.to_excel(final_path, index=False)
+    return str(final_path)
+
+
+def run_stock_quarterly(
+    input_stock: str | Path,
+    sheet_name: str,
+    output_path: str | Path,
+    start_year: int | None = None,
+    end_year: int | None = None,
+    use_timestamp: bool = True,
+    info_cols: list[str] | None = None,
+) -> tuple[pd.DataFrame, str]:
+    """Compatibility wrapper that calculates and writes the quarterly panel."""
+    df_stock_quarterly = calculate_stock_quarterly(
+        input_stock=input_stock,
+        sheet_name=sheet_name,
+        start_year=start_year,
+        end_year=end_year,
+        info_cols=info_cols,
+    )
+    final_output_path = write_stock_quarterly_output(
+        df_stock_quarterly=df_stock_quarterly,
+        output_path=output_path,
+        use_timestamp=use_timestamp,
+    )
+    return df_stock_quarterly, final_output_path

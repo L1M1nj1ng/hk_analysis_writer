@@ -80,7 +80,16 @@
 
 ### 当前状态
 
-当前主要还存在 notebook 中，尚未抽象为仓库内的独立 Python 模块。
+净资产这条主线的第一版已经抽象到仓库内：
+
+- `stock/stock_quarterly.py`
+- `stock/notebooks/NetAssets.ipynb`
+
+当前仍未完成的部分主要是：
+
+- 配置化运行入口
+- 更完整的输入校验
+- 更多存量指标的扩展接口
 
 ### 已识别优化项
 
