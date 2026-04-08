@@ -74,6 +74,7 @@ flowchart LR
 
 - 单季营业收入
 - 单季归母净利润
+- 单季营业成本
 
 输出文件通常包含以下字段：
 
@@ -114,6 +115,16 @@ python run_quarterly.py \
   --no-timestamp
 ```
 
+营业成本同样可以直接通过 `sheet_name` 接入统一流程：
+
+```bash
+python run_quarterly.py \
+  --input-quarterly "/path/to/季节性计算2025中报.xlsx" \
+  --input-cumulative "/path/to/港股累计值数据.xlsx" \
+  --sheet-name "营业成本" \
+  --output-path "/path/to/单季营业成本.xlsx"
+```
+
 可选参数：
 
 - `--start-year`：手动指定起始年份
@@ -126,18 +137,20 @@ python run_quarterly.py \
 
 1. 准备最新的 A 股申万二级行业历史季度数据。
 2. 准备最新的港股个股累计值数据。
-3. 运行 `run_quarterly.py` 生成结果。
+3. 运行 `run_quarterly.py` 生成三个指标的结果：
+   `营业收入`、`归母净利润`、`营业成本`
 4. 抽样检查输出结果。
 5. 如有需要，再用 notebook 做辅助分析或展示。
 
 ### notebook 方式
 
-当前仓库中保留了两个 notebook，主要用于结果检查和临时分析：
+当前仓库中保留了三个 notebook，主要用于结果检查和临时分析：
 
 - `Income.ipynb`：处理营业收入
 - `Return.ipynb`：处理归母净利润
+- `Cost.ipynb`：处理营业成本
 
-两个 notebook 目前都已经整理成统一的辅助检查模板，会调用 `quarterly_split.py` 中的核心分层函数，并通过手动修改配置项指定：
+三个 notebook 目前都已经整理成统一的辅助检查模板，会调用 `quarterly_split.py` 中的核心分层函数，并通过手动修改配置项指定：
 
 - 输入1路径
 - 输入2路径
