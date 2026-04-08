@@ -49,7 +49,15 @@ flowchart LR
 
 ## 处理逻辑
 
-当前核心逻辑位于 `quarterly_split.py`，整体可分为以下几步：
+当前核心逻辑位于 `quarterly_split.py`，命令行入口位于 `run_quarterly.py`。
+
+其中：
+
+- `calculate_quarterly_split()`：负责计算，不直接写文件
+- `write_quarterly_split_output()`：负责输出 Excel
+- `run_quarterly.py`：负责命令行参数解析与标准化运行
+
+整体处理过程可分为以下几步：
 
 1. 读取 A 股申万二级行业历史季度数据。
 2. 标准化日期列名，便于统一识别报告期。
@@ -76,12 +84,60 @@ flowchart LR
 
 ## 当前运行方式
 
-当前仓库中主要通过 notebook 作为运行入口：
+当前仓库现在已经支持两种运行方式：
+
+1. 标准脚本入口 `run_quarterly.py`
+2. notebook 辅助入口
+
+### 推荐方式：标准脚本入口
+
+推荐后续每个季度都优先使用 `run_quarterly.py`，因为它比 notebook 更稳定、更适合复用。
+
+示例：
+
+```bash
+python run_quarterly.py \
+  --input-quarterly "/path/to/季节性计算2025中报.xlsx" \
+  --input-cumulative "/path/to/港股累计值数据.xlsx" \
+  --sheet-name "营业收入" \
+  --output-path "/path/to/单季营业收入.xlsx"
+```
+
+如果不想给输出文件名附加时间戳，可以加：
+
+```bash
+python run_quarterly.py \
+  --input-quarterly "/path/to/季节性计算2025中报.xlsx" \
+  --input-cumulative "/path/to/港股累计值数据.xlsx" \
+  --sheet-name "归母净利润" \
+  --output-path "/path/to/单季归母净利润.xlsx" \
+  --no-timestamp
+```
+
+可选参数：
+
+- `--start-year`：手动指定起始年份
+- `--end-year`：手动指定结束年份
+- `--no-timestamp`：不在输出文件名后追加时间戳
+
+### 推荐季度工作流
+
+建议以后每个季度都按下面的顺序执行：
+
+1. 准备最新的 A 股申万二级行业历史季度数据。
+2. 准备最新的港股个股累计值数据。
+3. 运行 `run_quarterly.py` 生成结果。
+4. 抽样检查输出结果。
+5. 如有需要，再用 notebook 做辅助分析或展示。
+
+### notebook 方式
+
+当前仓库中保留了两个 notebook，主要用于结果检查和临时分析：
 
 - `Income.ipynb`：处理营业收入
 - `Return.ipynb`：处理归母净利润
 
-两个 notebook 都会调用 `quarterly_split.py` 中的 `run_quarterly_split()` 函数，并通过手动修改配置项指定：
+两个 notebook 都会调用 `quarterly_split.py` 中的核心函数，并通过手动修改配置项指定：
 
 - 输入1路径
 - 输入2路径
@@ -89,6 +145,27 @@ flowchart LR
 - 输出路径
 - 年份范围
 - 是否附加时间戳
+
+## notebook 是否保留
+
+当前建议是：保留，但降级为辅助工具。
+
+保留 notebook 的原因：
+
+- 方便快速查看结果
+- 方便做临时分析
+- 方便人工抽样检查
+
+不再把 notebook 作为主入口的原因：
+
+- 依赖手动修改参数，容易出错
+- 不适合季度复用
+- 不如标准脚本易于沉淀和维护
+
+因此，当前推荐策略是：
+
+- 主流程使用 `run_quarterly.py`
+- notebook 只用于检查和补充分析
 
 ## 环境依赖
 
@@ -122,8 +199,8 @@ hk_analysis/
 
 后续我们会在此 README 基础上持续更新，重点包括：
 
-1. 将 notebook 入口整理为标准脚本入口。
-2. 去掉本地绝对路径依赖。
-3. 增加统一配置文件。
-4. 规范 GitHub 仓库结构。
-5. 增加最小化校验与使用说明。
+1. 增加统一配置文件，减少命令行参数输入成本。
+2. 继续压缩 `quarterly_split.py` 中不同财年口径的重复逻辑。
+3. 在合适时机补充数据质量检查和最小化测试。
+4. 等主流程完全稳定后，再考虑将 notebook 迁移到 `notebooks/` 目录。
+5. 继续完善 GitHub 仓库结构和使用说明。

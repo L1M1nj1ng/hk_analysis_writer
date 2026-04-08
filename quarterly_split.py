@@ -2,6 +2,11 @@ import pandas as pd
 from datetime import datetime
 
 
+REQUIRED_QUARTERLY_COLUMNS = ["二级行业"]
+REQUIRED_CUMULATIVE_COLUMNS = ["代码", "二级行业", "是否日历年"]
+SUPPORTED_CALENDAR_TYPES = {1, 2, 3, 4}
+
+
 def _normalize_date_cols(df, start_col_idx):
     df = df.copy()
     df.columns = df.columns.astype(str)
@@ -30,28 +35,105 @@ def _append_unique(target, seen, items):
             seen.add(item)
 
 
-def run_quarterly_split(
-    input_quarterly,
-    input_cumulative,
-    sheet_name,
-    output_path,
-    start_year=None,
-    end_year=None,
-    use_timestamp=True,
-):
-    """
-    Split cumulative data into quarterly values based on historical quarterly weights.
-    Returns the final DataFrame and writes to output_path.
-    """
-    # === 1) Load quarterly history (用于权重构造) ===
-    df_quarterly = pd.read_excel(input_quarterly, sheet_name=sheet_name)
-    df_quarterly = _normalize_date_cols(df_quarterly, start_col_idx=1)
-    df_quarterly.set_index("二级行业", inplace=True)
+def _prepare_cumulative_subset(df_cumulative, calendar_type):
+    df_subset = df_cumulative[df_cumulative["是否日历年"] == calendar_type].copy()
+    return _normalize_date_cols(df_subset, start_col_idx=3)
 
-    # === 2) Load cumulative data (待拆分) ===
-    df_cumulative = pd.read_excel(input_cumulative, sheet_name=sheet_name)
 
-    # === 2.1) Auto-detect year range if not provided ===
+def _finalize_weights(weights):
+    weights = weights.fillna(0)
+    weights.reset_index(inplace=True)
+    return weights
+
+
+def _merge_weights(df_cumulative_subset, weights):
+    return df_cumulative_subset.merge(weights, on="二级行业", how="left")
+
+
+def _set_weight_pair(weights, output_a, output_b, numerator_a, numerator_b):
+    total = numerator_a + numerator_b
+    weights[output_a] = numerator_a / total
+    weights[output_b] = numerator_b / total
+
+
+def _split_from_total(df, total_col, weight_col_a, weight_col_b, output_a, output_b):
+    if total_col in df.columns and weight_col_a in df.columns and weight_col_b in df.columns:
+        df[output_a] = df[total_col] * df[weight_col_a]
+        df[output_b] = df[total_col] * df[weight_col_b]
+    else:
+        df[output_a] = pd.NA
+        df[output_b] = pd.NA
+
+
+def _split_from_diff(df, full_col, base_col, weight_col_a, weight_col_b, output_a, output_b):
+    if (
+        full_col in df.columns and
+        base_col in df.columns and
+        weight_col_a in df.columns and
+        weight_col_b in df.columns
+    ):
+        diff = df[full_col] - df[base_col]
+        df[output_a] = diff * df[weight_col_a]
+        df[output_b] = diff * df[weight_col_b]
+    else:
+        df[output_a] = pd.NA
+        df[output_b] = pd.NA
+
+
+def _build_output_columns(df_cumulative_subset, h1_quarters_fn, fy_quarters_fn):
+    h1_years = _years_with_suffix(df_cumulative_subset, "-06-30")
+    fy_years = _years_with_suffix(df_cumulative_subset, "-12-31")
+    report_years = sorted(h1_years | fy_years)
+
+    cols_to_display = ["代码", "二级行业", "是否日历年"]
+    seen = set(cols_to_display)
+    for year in report_years:
+        if year in h1_years:
+            _append_unique(cols_to_display, seen, h1_quarters_fn(year))
+        if year in fy_years:
+            _append_unique(cols_to_display, seen, fy_quarters_fn(year))
+
+    return cols_to_display
+
+
+def _validate_required_columns(df, required_columns, dataset_name):
+    missing = [col for col in required_columns if col not in df.columns]
+    if missing:
+        missing_str = ", ".join(missing)
+        raise ValueError(f"{dataset_name} 缺少必需列: {missing_str}")
+
+
+def _validate_calendar_types(df):
+    invalid_types = sorted(
+        {
+            value for value in df["是否日历年"].dropna().unique()
+            if value not in SUPPORTED_CALENDAR_TYPES
+        }
+    )
+    if invalid_types:
+        invalid_str = ", ".join(str(value) for value in invalid_types)
+        raise ValueError(f"发现不支持的 是否日历年 取值: {invalid_str}")
+
+
+def _load_input_frames(input_quarterly, input_cumulative, sheet_name):
+    try:
+        df_quarterly = pd.read_excel(input_quarterly, sheet_name=sheet_name)
+    except ValueError as exc:
+        raise ValueError(f"输入1未找到 sheet: {sheet_name}") from exc
+
+    try:
+        df_cumulative = pd.read_excel(input_cumulative, sheet_name=sheet_name)
+    except ValueError as exc:
+        raise ValueError(f"输入2未找到 sheet: {sheet_name}") from exc
+
+    _validate_required_columns(df_quarterly, REQUIRED_QUARTERLY_COLUMNS, "输入1(A股行业历史数据)")
+    _validate_required_columns(df_cumulative, REQUIRED_CUMULATIVE_COLUMNS, "输入2(港股累计值数据)")
+    _validate_calendar_types(df_cumulative)
+
+    return df_quarterly, df_cumulative
+
+
+def _resolve_year_range(df_cumulative, start_year, end_year):
     df_cumulative_norm = _normalize_date_cols(df_cumulative, start_col_idx=3)
     h1_years_all = _years_with_suffix(df_cumulative_norm, "-06-30")
     fy_years_all = _years_with_suffix(df_cumulative_norm, "-12-31")
@@ -60,31 +142,83 @@ def run_quarterly_split(
     if start_year is None:
         start_year = (min(report_years_all) - 1) if report_years_all else 2009
     if end_year is None:
-        end_year = (max(report_years_all)) if report_years_all else 2025
+        end_year = max(report_years_all) if report_years_all else 2025
+    if start_year > end_year:
+        raise ValueError(f"start_year({start_year}) 不能大于 end_year({end_year})")
 
-    years = range(start_year, end_year + 1)
+    return range(start_year, end_year + 1)
+
+
+def _apply_timestamp_to_output_path(output_path):
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    if output_path.endswith(".xlsx"):
+        return output_path.replace(".xlsx", f"_{ts}.xlsx")
+    return f"{output_path}_{ts}"
+
+
+def write_quarterly_split_output(df_final_all, output_path, use_timestamp=True):
+    if not output_path:
+        raise ValueError("output_path 不能为空")
+
+    final_output_path = output_path
+    if use_timestamp:
+        final_output_path = _apply_timestamp_to_output_path(output_path)
+
+    df_final_all.to_excel(final_output_path, index=False)
+    return final_output_path
+
+
+def calculate_quarterly_split(
+    input_quarterly,
+    input_cumulative,
+    sheet_name,
+    start_year=None,
+    end_year=None,
+):
+    """
+    Calculate quarterly split results and return the final DataFrame.
+    This function does not write any file.
+    """
+    df_quarterly, df_cumulative = _load_input_frames(
+        input_quarterly=input_quarterly,
+        input_cumulative=input_cumulative,
+        sheet_name=sheet_name,
+    )
+
+    # === 1) Load quarterly history (用于权重构造) ===
+    df_quarterly = _normalize_date_cols(df_quarterly, start_col_idx=1)
+    df_quarterly.set_index("二级行业", inplace=True)
+
+    # === 2) Load cumulative data (待拆分) ===
+    years = _resolve_year_range(df_cumulative, start_year=start_year, end_year=end_year)
 
     # === 3) 是否日历年 = 1 ===
-    df_cumulative_1 = df_cumulative[df_cumulative["是否日历年"] == 1].copy()
-    df_cumulative_1 = _normalize_date_cols(df_cumulative_1, start_col_idx=3)
+    df_cumulative_1 = _prepare_cumulative_subset(df_cumulative, calendar_type=1)
 
     weights_1 = pd.DataFrame()
     for year in years:
         # Q1 + Q2 拆分（from 06-30）
         if f"{year}-03-31" in df_quarterly.columns and f"{year}-06-30" in df_quarterly.columns:
-            total_h1 = df_quarterly[f"{year}-03-31"] + df_quarterly[f"{year}-06-30"]
-            weights_1[f"{year}-06-30-Q1"] = df_quarterly[f"{year}-03-31"] / total_h1
-            weights_1[f"{year}-06-30-Q2"] = df_quarterly[f"{year}-06-30"] / total_h1
+            _set_weight_pair(
+                weights_1,
+                f"{year}-06-30-Q1",
+                f"{year}-06-30-Q2",
+                df_quarterly[f"{year}-03-31"],
+                df_quarterly[f"{year}-06-30"],
+            )
 
         # Q3 + Q4 拆分（from 12-31）
         if f"{year}-09-30" in df_quarterly.columns and f"{year}-12-31" in df_quarterly.columns:
-            total_h2 = df_quarterly[f"{year}-09-30"] + df_quarterly[f"{year}-12-31"]
-            weights_1[f"{year}-12-31-Q3"] = df_quarterly[f"{year}-09-30"] / total_h2
-            weights_1[f"{year}-12-31-Q4"] = df_quarterly[f"{year}-12-31"] / total_h2
+            _set_weight_pair(
+                weights_1,
+                f"{year}-12-31-Q3",
+                f"{year}-12-31-Q4",
+                df_quarterly[f"{year}-09-30"],
+                df_quarterly[f"{year}-12-31"],
+            )
 
-    weights_1 = weights_1.fillna(0)
-    weights_1.reset_index(inplace=True)
-    df_cumulative_1 = df_cumulative_1.merge(weights_1, on="二级行业", how="left")
+    weights_1 = _finalize_weights(weights_1)
+    df_cumulative_1 = _merge_weights(df_cumulative_1, weights_1)
 
     for year in years:
         q1_name = f"{year}Q1"
@@ -93,64 +227,58 @@ def run_quarterly_split(
         q4_name = f"{year}Q4"
 
         # 拆半年报
-        if (
-            f"{year}-06-30" in df_cumulative_1.columns and
-            f"{year}-06-30-Q1" in df_cumulative_1.columns and
-            f"{year}-06-30-Q2" in df_cumulative_1.columns
-        ):
-            df_cumulative_1[q1_name] = df_cumulative_1[f"{year}-06-30"] * df_cumulative_1[f"{year}-06-30-Q1"]
-            df_cumulative_1[q2_name] = df_cumulative_1[f"{year}-06-30"] * df_cumulative_1[f"{year}-06-30-Q2"]
-        else:
-            df_cumulative_1[q1_name] = pd.NA
-            df_cumulative_1[q2_name] = pd.NA
+        _split_from_total(
+            df_cumulative_1,
+            f"{year}-06-30",
+            f"{year}-06-30-Q1",
+            f"{year}-06-30-Q2",
+            q1_name,
+            q2_name,
+        )
 
         # 拆年报（年报与半年报差值拆出 Q3/Q4）
-        if (
-            f"{year}-12-31" in df_cumulative_1.columns and
-            f"{year}-06-30" in df_cumulative_1.columns and
-            f"{year}-12-31-Q3" in df_cumulative_1.columns and
-            f"{year}-12-31-Q4" in df_cumulative_1.columns
-        ):
-            diff = df_cumulative_1[f"{year}-12-31"] - df_cumulative_1[f"{year}-06-30"]
-            df_cumulative_1[q3_name] = diff * df_cumulative_1[f"{year}-12-31-Q3"]
-            df_cumulative_1[q4_name] = diff * df_cumulative_1[f"{year}-12-31-Q4"]
-        else:
-            df_cumulative_1[q3_name] = pd.NA
-            df_cumulative_1[q4_name] = pd.NA
+        _split_from_diff(
+            df_cumulative_1,
+            f"{year}-12-31",
+            f"{year}-06-30",
+            f"{year}-12-31-Q3",
+            f"{year}-12-31-Q4",
+            q3_name,
+            q4_name,
+        )
 
     # === 3.1) 输出列（按可用累计列动态截断） ===
-    h1_years_1 = _years_with_suffix(df_cumulative_1, "-06-30")
-    fy_years_1 = _years_with_suffix(df_cumulative_1, "-12-31")
-    report_years_1 = sorted(h1_years_1 | fy_years_1)
-
-    cols_to_display_1 = ["代码", "二级行业", "是否日历年"]
-    seen = set(cols_to_display_1)
-    for year in report_years_1:
-        if year in h1_years_1:
-            _append_unique(cols_to_display_1, seen, [f"{year}Q1", f"{year}Q2"])
-        if year in fy_years_1:
-            _append_unique(cols_to_display_1, seen, [f"{year}Q3", f"{year}Q4"])
+    cols_to_display_1 = _build_output_columns(
+        df_cumulative_1,
+        h1_quarters_fn=lambda year: [f"{year}Q1", f"{year}Q2"],
+        fy_quarters_fn=lambda year: [f"{year}Q3", f"{year}Q4"],
+    )
     df_final1 = df_cumulative_1[cols_to_display_1]
 
     # === 4) 是否日历年 = 3 ===
     weights_3 = pd.DataFrame()
     for year in years:
         if f"{year-1}-06-30" in df_quarterly.columns and f"{year-1}-09-30" in df_quarterly.columns:
-            total_1 = df_quarterly[f"{year-1}-06-30"] + df_quarterly[f"{year-1}-09-30"]
-            weights_3[f"{year}-06-30-Q2"] = df_quarterly[f"{year-1}-06-30"] / total_1
-            weights_3[f"{year}-06-30-Q3"] = df_quarterly[f"{year-1}-09-30"] / total_1
+            _set_weight_pair(
+                weights_3,
+                f"{year}-06-30-Q2",
+                f"{year}-06-30-Q3",
+                df_quarterly[f"{year-1}-06-30"],
+                df_quarterly[f"{year-1}-09-30"],
+            )
 
         if f"{year-1}-12-31" in df_quarterly.columns and f"{year}-03-31" in df_quarterly.columns:
-            total_2 = df_quarterly[f"{year-1}-12-31"] + df_quarterly[f"{year}-03-31"]
-            weights_3[f"{year}-12-31-Q4"] = df_quarterly[f"{year-1}-12-31"] / total_2
-            weights_3[f"{year}-12-31-Q1"] = df_quarterly[f"{year}-03-31"] / total_2
+            _set_weight_pair(
+                weights_3,
+                f"{year}-12-31-Q4",
+                f"{year}-12-31-Q1",
+                df_quarterly[f"{year-1}-12-31"],
+                df_quarterly[f"{year}-03-31"],
+            )
 
-    weights_3 = weights_3.fillna(0)
-    weights_3.reset_index(inplace=True)
-
-    df_cumulative_3 = df_cumulative[df_cumulative["是否日历年"] == 3].copy()
-    df_cumulative_3 = _normalize_date_cols(df_cumulative_3, start_col_idx=3)
-    df_cumulative_3 = df_cumulative_3.merge(weights_3, on="二级行业", how="left")
+    weights_3 = _finalize_weights(weights_3)
+    df_cumulative_3 = _prepare_cumulative_subset(df_cumulative, calendar_type=3)
+    df_cumulative_3 = _merge_weights(df_cumulative_3, weights_3)
 
     for year in years:
         q2_name = f"{year}Q2"
@@ -162,58 +290,46 @@ def run_quarterly_split(
         w_q2 = f"{year}-06-30-Q2"
         w_q3 = f"{year}-06-30-Q3"
 
-        if col_h1 in df_cumulative_3.columns and w_q2 in df_cumulative_3.columns and w_q3 in df_cumulative_3.columns:
-            df_cumulative_3[q2_name] = df_cumulative_3[col_h1] * df_cumulative_3[w_q2]
-            df_cumulative_3[q3_name] = df_cumulative_3[col_h1] * df_cumulative_3[w_q3]
-        else:
-            df_cumulative_3[q2_name] = pd.NA
-            df_cumulative_3[q3_name] = pd.NA
+        _split_from_total(df_cumulative_3, col_h1, w_q2, w_q3, q2_name, q3_name)
 
         col_y = f"{year+1}-12-31"
         col_mid = f"{year+1}-06-30"
         w_q4 = f"{year}-12-31-Q4"
         w_q1 = f"{year}-12-31-Q1"
 
-        if col_y in df_cumulative_3.columns and col_mid in df_cumulative_3.columns and w_q4 in df_cumulative_3.columns and w_q1 in df_cumulative_3.columns:
-            diff = df_cumulative_3[col_y] - df_cumulative_3[col_mid]
-            df_cumulative_3[q4_name] = diff * df_cumulative_3[w_q4]
-            df_cumulative_3[q1_name] = diff * df_cumulative_3[w_q1]
-        else:
-            df_cumulative_3[q4_name] = pd.NA
-            df_cumulative_3[q1_name] = pd.NA
+        _split_from_diff(df_cumulative_3, col_y, col_mid, w_q4, w_q1, q4_name, q1_name)
 
-    h1_years_3 = _years_with_suffix(df_cumulative_3, "-06-30")
-    fy_years_3 = _years_with_suffix(df_cumulative_3, "-12-31")
-    report_years_3 = sorted(h1_years_3 | fy_years_3)
-
-    cols_to_display_3 = ["代码", "二级行业", "是否日历年"]
-    seen = set(cols_to_display_3)
-    for year in report_years_3:
-        if year in h1_years_3:
-            _append_unique(cols_to_display_3, seen, [f"{year-1}Q2", f"{year-1}Q3"])
-        if year in fy_years_3:
-            _append_unique(cols_to_display_3, seen, [f"{year-1}Q2", f"{year-1}Q3", f"{year-1}Q4", f"{year}Q1"])
+    cols_to_display_3 = _build_output_columns(
+        df_cumulative_3,
+        h1_quarters_fn=lambda year: [f"{year-1}Q2", f"{year-1}Q3"],
+        fy_quarters_fn=lambda year: [f"{year-1}Q2", f"{year-1}Q3", f"{year-1}Q4", f"{year}Q1"],
+    )
     df_final3 = df_cumulative_3[cols_to_display_3]
 
     # === 5) 是否日历年 = 4 ===
     weights_4 = pd.DataFrame()
     for year in years:
         if f"{year-1}-12-31" in df_quarterly.columns and f"{year}-03-31" in df_quarterly.columns:
-            total_1 = df_quarterly[f"{year-1}-12-31"] + df_quarterly[f"{year}-03-31"]
-            weights_4[f"{year}-06-30-Q4"] = df_quarterly[f"{year-1}-12-31"] / total_1
-            weights_4[f"{year}-06-30-Q1"] = df_quarterly[f"{year}-03-31"] / total_1
+            _set_weight_pair(
+                weights_4,
+                f"{year}-06-30-Q4",
+                f"{year}-06-30-Q1",
+                df_quarterly[f"{year-1}-12-31"],
+                df_quarterly[f"{year}-03-31"],
+            )
 
         if f"{year}-06-30" in df_quarterly.columns and f"{year}-09-30" in df_quarterly.columns:
-            total_2 = df_quarterly[f"{year}-06-30"] + df_quarterly[f"{year}-09-30"]
-            weights_4[f"{year}-12-31-Q2"] = df_quarterly[f"{year}-06-30"] / total_2
-            weights_4[f"{year}-12-31-Q3"] = df_quarterly[f"{year}-09-30"] / total_2
+            _set_weight_pair(
+                weights_4,
+                f"{year}-12-31-Q2",
+                f"{year}-12-31-Q3",
+                df_quarterly[f"{year}-06-30"],
+                df_quarterly[f"{year}-09-30"],
+            )
 
-    weights_4 = weights_4.fillna(0)
-    weights_4.reset_index(inplace=True)
-
-    df_cumulative_4 = df_cumulative[df_cumulative["是否日历年"] == 4].copy()
-    df_cumulative_4 = _normalize_date_cols(df_cumulative_4, start_col_idx=3)
-    df_cumulative_4 = df_cumulative_4.merge(weights_4, on="二级行业", how="left")
+    weights_4 = _finalize_weights(weights_4)
+    df_cumulative_4 = _prepare_cumulative_subset(df_cumulative, calendar_type=4)
+    df_cumulative_4 = _merge_weights(df_cumulative_4, weights_4)
 
     for year in years:
         q4_name = f"{year-1}Q4"
@@ -225,57 +341,45 @@ def run_quarterly_split(
         w_q4 = f"{year}-06-30-Q4"
         w_q1 = f"{year}-06-30-Q1"
 
-        if col_h1 in df_cumulative_4.columns and w_q4 in df_cumulative_4.columns and w_q1 in df_cumulative_4.columns:
-            df_cumulative_4[q4_name] = df_cumulative_4[col_h1] * df_cumulative_4[w_q4]
-            df_cumulative_4[q1_name] = df_cumulative_4[col_h1] * df_cumulative_4[w_q1]
-        else:
-            df_cumulative_4[q4_name] = pd.NA
-            df_cumulative_4[q1_name] = pd.NA
+        _split_from_total(df_cumulative_4, col_h1, w_q4, w_q1, q4_name, q1_name)
 
         col_y = f"{year}-12-31"
         w_q2 = f"{year}-12-31-Q2"
         w_q3 = f"{year}-12-31-Q3"
 
-        if col_y in df_cumulative_4.columns and col_h1 in df_cumulative_4.columns and w_q2 in df_cumulative_4.columns and w_q3 in df_cumulative_4.columns:
-            diff = df_cumulative_4[col_y] - df_cumulative_4[col_h1]
-            df_cumulative_4[q2_name] = diff * df_cumulative_4[w_q2]
-            df_cumulative_4[q3_name] = diff * df_cumulative_4[w_q3]
-        else:
-            df_cumulative_4[q2_name] = pd.NA
-            df_cumulative_4[q3_name] = pd.NA
+        _split_from_diff(df_cumulative_4, col_y, col_h1, w_q2, w_q3, q2_name, q3_name)
 
-    h1_years_4 = _years_with_suffix(df_cumulative_4, "-06-30")
-    fy_years_4 = _years_with_suffix(df_cumulative_4, "-12-31")
-    report_years_4 = sorted(h1_years_4 | fy_years_4)
-
-    cols_to_display_4 = ["代码", "二级行业", "是否日历年"]
-    seen = set(cols_to_display_4)
-    for year in report_years_4:
-        if year in h1_years_4:
-            _append_unique(cols_to_display_4, seen, [f"{year-1}Q4", f"{year}Q1"])
-        if year in fy_years_4:
-            _append_unique(cols_to_display_4, seen, [f"{year-1}Q4", f"{year}Q1", f"{year}Q2", f"{year}Q3"])
+    cols_to_display_4 = _build_output_columns(
+        df_cumulative_4,
+        h1_quarters_fn=lambda year: [f"{year-1}Q4", f"{year}Q1"],
+        fy_quarters_fn=lambda year: [f"{year-1}Q4", f"{year}Q1", f"{year}Q2", f"{year}Q3"],
+    )
     df_final4 = df_cumulative_4[cols_to_display_4]
 
     # === 6) 是否日历年 = 2 ===
     weights_2 = pd.DataFrame()
     for year in years:
         if f"{year-1}-09-30" in df_quarterly.columns and f"{year-1}-12-31" in df_quarterly.columns:
-            total_1 = df_quarterly[f"{year-1}-09-30"] + df_quarterly[f"{year-1}-12-31"]
-            weights_2[f"{year}-06-30-Q3"] = df_quarterly[f"{year-1}-09-30"] / total_1
-            weights_2[f"{year}-06-30-Q4"] = df_quarterly[f"{year-1}-12-31"] / total_1
+            _set_weight_pair(
+                weights_2,
+                f"{year}-06-30-Q3",
+                f"{year}-06-30-Q4",
+                df_quarterly[f"{year-1}-09-30"],
+                df_quarterly[f"{year-1}-12-31"],
+            )
 
         if f"{year}-03-31" in df_quarterly.columns and f"{year}-06-30" in df_quarterly.columns:
-            total_2 = df_quarterly[f"{year}-03-31"] + df_quarterly[f"{year}-06-30"]
-            weights_2[f"{year}-12-31-Q1"] = df_quarterly[f"{year}-03-31"] / total_2
-            weights_2[f"{year}-12-31-Q2"] = df_quarterly[f"{year}-06-30"] / total_2
+            _set_weight_pair(
+                weights_2,
+                f"{year}-12-31-Q1",
+                f"{year}-12-31-Q2",
+                df_quarterly[f"{year}-03-31"],
+                df_quarterly[f"{year}-06-30"],
+            )
 
-    weights_2 = weights_2.fillna(0)
-    weights_2.reset_index(inplace=True)
-
-    df_cumulative_2 = df_cumulative[df_cumulative["是否日历年"] == 2].copy()
-    df_cumulative_2 = _normalize_date_cols(df_cumulative_2, start_col_idx=3)
-    df_cumulative_2 = df_cumulative_2.merge(weights_2, on="二级行业", how="left")
+    weights_2 = _finalize_weights(weights_2)
+    df_cumulative_2 = _prepare_cumulative_subset(df_cumulative, calendar_type=2)
+    df_cumulative_2 = _merge_weights(df_cumulative_2, weights_2)
 
     for year in years:
         q3_name = f"{year-1}Q3"
@@ -287,46 +391,52 @@ def run_quarterly_split(
         w_q3 = f"{year}-06-30-Q3"
         w_q4 = f"{year}-06-30-Q4"
 
-        if col_h1 in df_cumulative_2.columns and w_q3 in df_cumulative_2.columns and w_q4 in df_cumulative_2.columns:
-            df_cumulative_2[q3_name] = df_cumulative_2[col_h1] * df_cumulative_2[w_q3]
-            df_cumulative_2[q4_name] = df_cumulative_2[col_h1] * df_cumulative_2[w_q4]
-        else:
-            df_cumulative_2[q3_name] = pd.NA
-            df_cumulative_2[q4_name] = pd.NA
+        _split_from_total(df_cumulative_2, col_h1, w_q3, w_q4, q3_name, q4_name)
 
         col_y = f"{year}-12-31"
         w_q1 = f"{year}-12-31-Q1"
         w_q2 = f"{year}-12-31-Q2"
 
-        if col_y in df_cumulative_2.columns and col_h1 in df_cumulative_2.columns and w_q1 in df_cumulative_2.columns and w_q2 in df_cumulative_2.columns:
-            diff = df_cumulative_2[col_y] - df_cumulative_2[col_h1]
-            df_cumulative_2[q1_name] = diff * df_cumulative_2[w_q1]
-            df_cumulative_2[q2_name] = diff * df_cumulative_2[w_q2]
-        else:
-            df_cumulative_2[q1_name] = pd.NA
-            df_cumulative_2[q2_name] = pd.NA
+        _split_from_diff(df_cumulative_2, col_y, col_h1, w_q1, w_q2, q1_name, q2_name)
 
-    h1_years_2 = _years_with_suffix(df_cumulative_2, "-06-30")
-    fy_years_2 = _years_with_suffix(df_cumulative_2, "-12-31")
-    report_years_2 = sorted(h1_years_2 | fy_years_2)
-
-    cols_to_display_2 = ["代码", "二级行业", "是否日历年"]
-    seen = set(cols_to_display_2)
-    for year in report_years_2:
-        if year in h1_years_2:
-            _append_unique(cols_to_display_2, seen, [f"{year-1}Q3", f"{year-1}Q4"])
-        if year in fy_years_2:
-            _append_unique(cols_to_display_2, seen, [f"{year-1}Q3", f"{year-1}Q4", f"{year}Q1", f"{year}Q2"])
+    cols_to_display_2 = _build_output_columns(
+        df_cumulative_2,
+        h1_quarters_fn=lambda year: [f"{year-1}Q3", f"{year-1}Q4"],
+        fy_quarters_fn=lambda year: [f"{year-1}Q3", f"{year-1}Q4", f"{year}Q1", f"{year}Q2"],
+    )
     df_final2 = df_cumulative_2[cols_to_display_2]
 
     # === 7) 合并输出 ===
     df_final_all = pd.concat([df_final1, df_final2, df_final3, df_final4], axis=0, ignore_index=True)
-    if use_timestamp:
-        ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        if output_path.endswith(".xlsx"):
-            output_path = output_path.replace(".xlsx", f"_{ts}.xlsx")
-        else:
-            output_path = f\"{output_path}_{ts}\"
+    return df_final_all
 
-    df_final_all.to_excel(output_path, index=False)
+
+def run_quarterly_split(
+    input_quarterly,
+    input_cumulative,
+    sheet_name,
+    output_path=None,
+    start_year=None,
+    end_year=None,
+    use_timestamp=True,
+):
+    """
+    Split cumulative data into quarterly values based on historical quarterly weights.
+    Returns the final DataFrame and optionally writes to output_path.
+    """
+    df_final_all = calculate_quarterly_split(
+        input_quarterly=input_quarterly,
+        input_cumulative=input_cumulative,
+        sheet_name=sheet_name,
+        start_year=start_year,
+        end_year=end_year,
+    )
+
+    if output_path:
+        write_quarterly_split_output(
+            df_final_all=df_final_all,
+            output_path=output_path,
+            use_timestamp=use_timestamp,
+        )
+
     return df_final_all
