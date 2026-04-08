@@ -8,6 +8,20 @@
 2. 将行业季度权重映射到港股个股累计值数据。
 3. 按不同财年口径将港股累计值拆分为单季度值。
 
+## 仓库定位
+
+这个仓库当前承担两个角色：
+
+1. 作为港股季度拆分流程的代码仓库。
+2. 作为后续每个季度可重复调用的分析模板。
+
+因此 GitHub 侧的组织目标不是只“存代码”，而是同时做到：
+
+- 首页说明清楚
+- 运行依赖明确
+- 数据文件不误入版本控制
+- 结构方便后续季度复用
+
 ## 当前流程概览
 
 ```mermaid
@@ -75,6 +89,34 @@ flowchart LR
 - 输出路径
 - 年份范围
 - 是否附加时间戳
+
+## 环境依赖
+
+当前项目的最小 Python 依赖已整理在 `requirements.txt` 中，可作为后续标准化运行环境的基础：
+
+```bash
+pip install -r requirements.txt
+```
+
+## 推荐仓库结构
+
+为了让 GitHub 仓库更适合长期维护，推荐后续逐步演进为如下结构：
+
+```text
+hk_analysis/
+├── README.md
+├── requirements.txt
+├── .gitignore
+├── quarterly_split.py
+├── run_quarterly.py
+├── notebooks/
+├── docs/
+├── configs/
+├── data/
+└── output/
+```
+
+更详细的组织说明见 `docs/repo-organization.md`。
 
 ## 后续优化方向
 

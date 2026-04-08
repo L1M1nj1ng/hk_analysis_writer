@@ -1,3 +1,15 @@
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.venv/
+venv/
+env/
+
 # Jupyter
 .ipynb_checkpoints/
 
@@ -9,3 +21,6 @@
 
 # Local outputs / datasets
 /20250901/
+/data/
+/output/
+/outputs/

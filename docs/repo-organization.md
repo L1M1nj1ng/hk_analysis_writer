@@ -1,0 +1,64 @@
+# 仓库组织建议
+
+本文档用于说明当前仓库在 GitHub 上的展示方式，以及后续适合演进的目录结构。
+
+## 当前状态
+
+当前仓库已经具备最小可用结构：
+
+- `README.md`：项目说明与流程概览
+- `quarterly_split.py`：核心拆分逻辑
+- `Income.ipynb`：营业收入 notebook 入口
+- `Return.ipynb`：归母净利润 notebook 入口
+- `sync.sh`：本地 Git 同步脚本
+- `.gitignore`：忽略本地数据和缓存文件
+
+这种结构适合早期验证，但在 GitHub 上会有两个明显限制：
+
+1. 根目录承担了脚本、notebook、说明文档三种角色，可读性一般。
+2. 运行入口依然偏手工，难以演进成“每季度一键复用”的项目。
+
+## 推荐目标结构
+
+在当前主逻辑稳定后，推荐逐步整理为以下结构：
+
+```text
+hk_analysis/
+├── README.md
+├── requirements.txt
+├── .gitignore
+├── quarterly_split.py
+├── run_quarterly.py
+├── notebooks/
+│   ├── Income.ipynb
+│   └── Return.ipynb
+├── docs/
+│   └── repo-organization.md
+├── configs/
+│   └── example.yaml
+├── data/
+│   ├── raw/
+│   └── processed/
+└── output/
+```
+
+## 迁移顺序建议
+
+为了避免打断当前工作，建议按下面顺序推进：
+
+1. 先完善 `README.md`、`.gitignore`、`requirements.txt` 等门面文件。
+2. 再新增标准脚本入口 `run_quarterly.py`。
+3. 等 notebook 和核心脚本都稳定后，再把 notebook 移入 `notebooks/`。
+4. 最后引入 `configs/`、`data/`、`output/` 等标准目录。
+
+## GitHub 展示层建议
+
+为了让 GitHub 仓库更适合作为长期项目入口，推荐逐步补齐：
+
+- 更完整的 README 使用说明
+- 环境依赖文件
+- LICENSE
+- 示例配置文件
+- 基础测试或 smoke test
+
+其中 `LICENSE` 需要根据你希望的开放方式单独决定，因此目前未自动添加。
