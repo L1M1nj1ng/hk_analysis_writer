@@ -1,0 +1,57 @@
+import argparse
+
+import pandas as pd
+
+from indicators.gross_margin import (
+    build_halfyear_gross_margin_report,
+    build_ttm_gross_margin_report,
+)
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(description="基于半年营业收入和营业成本生成半年毛利率及 TTM 毛利率报表。")
+    parser.add_argument(
+        "--input-revenue-halfyear",
+        required=True,
+        help="半年营业收入 Excel 路径",
+    )
+    parser.add_argument(
+        "--input-cost-halfyear",
+        required=True,
+        help="半年营业成本 Excel 路径",
+    )
+    parser.add_argument(
+        "--output-halfyear",
+        required=True,
+        help="半年毛利率输出路径",
+    )
+    parser.add_argument(
+        "--output-ttm",
+        required=True,
+        help="TTM 毛利率输出路径",
+    )
+    return parser
+
+
+def main():
+    parser = build_parser()
+    args = parser.parse_args()
+
+    df_revenue_halfyear = pd.read_excel(args.input_revenue_halfyear)
+    df_cost_halfyear = pd.read_excel(args.input_cost_halfyear)
+
+    halfyear_report = build_halfyear_gross_margin_report(df_revenue_halfyear, df_cost_halfyear)
+    ttm_report = build_ttm_gross_margin_report(df_revenue_halfyear, df_cost_halfyear)
+
+    halfyear_report.to_excel(args.output_halfyear, index=False)
+    ttm_report.to_excel(args.output_ttm, index=False)
+
+    print("Done: gross margin")
+    print(f"Halfyear rows: {len(halfyear_report)}")
+    print(f"TTM rows: {len(ttm_report)}")
+    print(f"Halfyear output: {args.output_halfyear}")
+    print(f"TTM output: {args.output_ttm}")
+
+
+if __name__ == "__main__":
+    main()
