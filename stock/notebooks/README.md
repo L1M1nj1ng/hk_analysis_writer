@@ -5,6 +5,7 @@
 当前已纳入：
 
 - `NetAssets.ipynb`：`股东权益(净资产)` 的辅助检查 notebook
+- `Capex.ipynb`：`资本开支` 的辅助检查 notebook
 
 这些 notebook 的定位是：
 

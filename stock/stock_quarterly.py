@@ -23,6 +23,7 @@ REPORT_DATE_TO_QUARTER = {
     3: {"06-30": (-1, 3), "12-31": (0, 1)},
     4: {"06-30": (0, 1), "12-31": (0, 3)},
 }
+REPORT_ONLY_DATE_TO_QUARTER = {"06-30": 2, "12-31": 4}
 
 
 def safe_interpolate_with_zero_edge(row: pd.Series) -> np.ndarray:
@@ -126,6 +127,27 @@ def _build_quarter_columns(
     return [_index_to_quarter(idx) for idx in range(min_index, max_index + 1)]
 
 
+def _build_sparse_quarter_columns(
+    mapped_quarters: set[str],
+    quarter_numbers: list[int],
+    start_year: int | None = None,
+    end_year: int | None = None,
+) -> list[str]:
+    if mapped_quarters:
+        years = sorted({int(col.split("Q")[0]) for col in mapped_quarters})
+    elif start_year is not None and end_year is not None:
+        years = list(range(start_year, end_year + 1))
+    else:
+        return []
+
+    if start_year is not None:
+        years = [year for year in years if year >= start_year]
+    if end_year is not None:
+        years = [year for year in years if year <= end_year]
+
+    return [f"{year}Q{quarter}" for year in years for quarter in quarter_numbers]
+
+
 def _prepare_quarter_frame(
     df_subset: pd.DataFrame,
     quarter_cols: list[str],
@@ -218,6 +240,75 @@ def calculate_stock_quarterly(
     )
 
 
+def calculate_stock_report_view_from_frame(
+    df_stock: pd.DataFrame,
+    start_year: int | None = None,
+    end_year: int | None = None,
+    info_cols: list[str] | None = None,
+    report_date_to_quarter: dict[str, int] | None = None,
+) -> pd.DataFrame:
+    """
+    Standardize report-date stock data into a sparse quarter view.
+
+    This is intended for tasks such as annual capital expenditure where the
+    source should be relabeled to quarter tags like Q2/Q4, but should not be
+    interpolated into a full quarterly panel.
+    """
+    info_cols = list(info_cols or DEFAULT_INFO_COLS)
+    report_date_to_quarter = dict(report_date_to_quarter or REPORT_ONLY_DATE_TO_QUARTER)
+    _validate_stock_columns(df_stock, info_cols)
+
+    df_standardized = _standardize_date_columns(df_stock, info_cols)
+    report_date_cols = _get_report_date_columns(df_standardized, info_cols)
+    df_result = df_standardized[info_cols].copy()
+    mapped_quarters: set[str] = set()
+
+    for report_date in report_date_cols:
+        if report_date not in df_standardized.columns:
+            continue
+
+        month_day = report_date[5:]
+        quarter = report_date_to_quarter.get(month_day)
+        if quarter is None:
+            continue
+
+        quarter_col = f"{int(report_date[:4])}Q{quarter}"
+        df_result[quarter_col] = pd.to_numeric(df_standardized[report_date], errors="coerce")
+        mapped_quarters.add(quarter_col)
+
+    quarter_cols = _build_sparse_quarter_columns(
+        mapped_quarters=mapped_quarters,
+        quarter_numbers=sorted(set(report_date_to_quarter.values())),
+        start_year=start_year,
+        end_year=end_year,
+    )
+
+    for col in quarter_cols:
+        if col not in df_result.columns:
+            df_result[col] = np.nan
+
+    return df_result[info_cols + quarter_cols]
+
+
+def calculate_stock_report_view(
+    input_stock: str | Path,
+    sheet_name: str,
+    start_year: int | None = None,
+    end_year: int | None = None,
+    info_cols: list[str] | None = None,
+    report_date_to_quarter: dict[str, int] | None = None,
+) -> pd.DataFrame:
+    """Load report-date stock data from Excel and relabel it to quarter tags."""
+    df_stock = load_stock_input(input_stock=input_stock, sheet_name=sheet_name)
+    return calculate_stock_report_view_from_frame(
+        df_stock=df_stock,
+        start_year=start_year,
+        end_year=end_year,
+        info_cols=info_cols,
+        report_date_to_quarter=report_date_to_quarter,
+    )
+
+
 def write_stock_quarterly_output(
     df_stock_quarterly: pd.DataFrame,
     output_path: str | Path,
@@ -258,3 +349,30 @@ def run_stock_quarterly(
         use_timestamp=use_timestamp,
     )
     return df_stock_quarterly, final_output_path
+
+
+def run_stock_report_view(
+    input_stock: str | Path,
+    sheet_name: str,
+    output_path: str | Path,
+    start_year: int | None = None,
+    end_year: int | None = None,
+    use_timestamp: bool = True,
+    info_cols: list[str] | None = None,
+    report_date_to_quarter: dict[str, int] | None = None,
+) -> tuple[pd.DataFrame, str]:
+    """Compatibility wrapper for sparse report-view stock outputs."""
+    df_stock_report = calculate_stock_report_view(
+        input_stock=input_stock,
+        sheet_name=sheet_name,
+        start_year=start_year,
+        end_year=end_year,
+        info_cols=info_cols,
+        report_date_to_quarter=report_date_to_quarter,
+    )
+    final_output_path = write_stock_quarterly_output(
+        df_stock_quarterly=df_stock_report,
+        output_path=output_path,
+        use_timestamp=use_timestamp,
+    )
+    return df_stock_report, final_output_path
