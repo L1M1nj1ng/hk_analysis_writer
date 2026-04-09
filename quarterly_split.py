@@ -4,6 +4,7 @@ from datetime import datetime
 
 REQUIRED_QUARTERLY_COLUMNS = ["二级行业"]
 REQUIRED_CUMULATIVE_COLUMNS = ["代码", "二级行业", "是否日历年"]
+OPTIONAL_CUMULATIVE_COLUMNS = ["证券", "一级行业", "风格"]
 SUPPORTED_CALENDAR_TYPES = {1, 2, 3, 4}
 
 
@@ -41,7 +42,8 @@ def _prepare_cumulative_subset(df_cumulative, calendar_type):
 
 
 def _finalize_weights(weights):
-    weights = weights.fillna(0)
+    if weights.index.name != "二级行业":
+        weights.index.name = "二级行业"
     weights.reset_index(inplace=True)
     return weights
 
@@ -52,8 +54,9 @@ def _merge_weights(df_cumulative_subset, weights):
 
 def _set_weight_pair(weights, output_a, output_b, numerator_a, numerator_b):
     total = numerator_a + numerator_b
-    weights[output_a] = numerator_a / total
-    weights[output_b] = numerator_b / total
+    valid_total = total.where(total.notna() & (total != 0), pd.NA)
+    weights[output_a] = numerator_a / valid_total
+    weights[output_b] = numerator_b / valid_total
 
 
 def _split_from_total(df, total_col, weight_col_a, weight_col_b, output_a, output_b):
@@ -85,7 +88,8 @@ def _build_output_columns(df_cumulative_subset, h1_quarters_fn, fy_quarters_fn):
     fy_years = _years_with_suffix(df_cumulative_subset, "-12-31")
     report_years = sorted(h1_years | fy_years)
 
-    cols_to_display = ["代码", "二级行业", "是否日历年"]
+    info_cols = ["代码"] + [col for col in OPTIONAL_CUMULATIVE_COLUMNS if col in df_cumulative_subset.columns] + ["二级行业", "是否日历年"]
+    cols_to_display = list(dict.fromkeys(info_cols))
     seen = set(cols_to_display)
     for year in report_years:
         if year in h1_years:
