@@ -354,11 +354,13 @@ def sort_halfyear_output_columns(df: pd.DataFrame) -> pd.DataFrame:
 
 def insert_dimension_header(df: pd.DataFrame, dimension_name: str) -> pd.DataFrame:
     halfyear_cols = _resolve_halfyear_columns(df)
-    header_row = pd.DataFrame(
-        [[dimension_name, ""] + [pd.NA] * len(halfyear_cols)],
-        columns=["维度类型", "名称"] + halfyear_cols,
-    )
-    return pd.concat([header_row, df], axis=0, ignore_index=True)
+    result = df.copy()
+    result.index = result.index + 1
+    result.loc[0, "维度类型"] = dimension_name
+    result.loc[0, "名称"] = ""
+    for col in halfyear_cols:
+        result.loc[0, col] = pd.NA
+    return result.sort_index().reset_index(drop=True)
 
 
 def _build_sections(

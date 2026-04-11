@@ -232,11 +232,13 @@ def sort_year_output_columns(df: pd.DataFrame) -> pd.DataFrame:
 
 def insert_dimension_header(df: pd.DataFrame, dimension_name: str) -> pd.DataFrame:
     year_cols = _year_columns(df)
-    header_row = pd.DataFrame(
-        [[dimension_name, ""] + [pd.NA] * len(year_cols)],
-        columns=["维度类型", "名称"] + year_cols,
-    )
-    return pd.concat([header_row, df], axis=0, ignore_index=True)
+    result = df.copy()
+    result.index = result.index + 1
+    result.loc[0, "维度类型"] = dimension_name
+    result.loc[0, "名称"] = ""
+    for col in year_cols:
+        result.loc[0, col] = pd.NA
+    return result.sort_index().reset_index(drop=True)
 
 
 def build_yearly_yoy_report(df_yearly: pd.DataFrame) -> pd.DataFrame:
