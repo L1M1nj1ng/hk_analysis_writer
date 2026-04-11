@@ -1,18 +1,25 @@
 # 港股季度标准化处理
 
-本项目用于对港股个股财务数据进行季度标准化处理。
+本项目用于对港股个股财务数据进行季度标准化处理，并在标准化结果之上继续生成半年频中间表和研究指标。
 
-当前仓库里的任务需要明确区分为三类：
+当前仓库已经形成一条相对完整的处理链：
+
+1. 原始数据标准化
+2. 特殊样本季报直拆与覆盖
+3. 半年频整合
+4. 指标计算
+
+整个项目当前围绕三类数据主线组织：
 
 1. 流量数据
 2. 存量数据
 3. 季报直拆数据
 
-其中，当前已经工程化完成的是流量数据流程。它的核心思想不是直接使用港股自身的历史季度数据进行拆分，而是：
+其中，流量数据主线的核心思想不是直接用港股自身历史季度数据拆分，而是：
 
-1. 使用 A 股申万二级行业历史季度数据构造行业季度权重。
-2. 将行业季度权重映射到港股个股累计值数据。
-3. 按不同财年口径将港股累计值拆分为单季度值。
+1. 用 A 股申万二级行业历史季度数据构造行业季度权重
+2. 将行业权重映射到港股个股累计值数据
+3. 按不同财年口径拆成单季度值
 
 ## 仓库定位
 
@@ -27,6 +34,50 @@
 - 运行依赖明确
 - 数据文件不误入版本控制
 - 结构方便后续季度复用
+
+## 快速开始
+
+如果你现在要正式跑一轮，推荐从配置文件开始：
+
+1. 复制并修改 [`configs/project.example.json`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/configs/project.example.json)
+2. 重点填写三类输入路径：
+   - 流量数据通用拆分输入
+   - 存量数据 workbook 输入
+   - 特殊代码季报直拆输入
+3. 修改全局输出目录：
+   - `globals.output_root`
+4. 在仓库根目录运行：
+
+```bash
+python run_pipeline.py --config configs/project.local.json
+```
+
+如果你暂时还没有特殊代码季报数据，也可以先只跑目前可用的链路：
+
+```bash
+python run_pipeline.py --config configs/project.local.json --sections flow,stock,derived,indicators
+```
+
+## 每季度主要修改什么
+
+正常情况下，你每个季度主要只需要改：
+
+1. `flow.input_quarterly`
+   A 股申万二级行业历史季度数据
+2. `flow.input_cumulative`
+   港股个股累计值数据
+3. `stock.input_stock`
+   港股原始 workbook
+4. `direct_disclosure.input_cumulative`
+   特殊代码单独披露数据
+5. `globals.output_root`
+   当期输出目录
+
+其中：
+
+- `derived` 里需要再次读取原始存量 workbook 的任务，会默认继承 `stock.input_stock`
+- `indicators` 里的年度投资指标也会默认继承 `stock.input_stock`
+- 所以如果不跑特殊代码分支，通常只需要改前 3 个输入路径和 1 个输出目录
 
 ## 数据结构分层
 
@@ -272,29 +323,19 @@ flowchart LR
 
 ## 当前运行方式
 
-当前仓库现在已经支持两种运行方式：
+当前推荐的主入口已经不是 notebook，而是统一配置 + 标准脚本。
 
-1. 标准脚本入口 `run_quarterly.py`
-2. notebook 辅助入口
+核心入口包括：
 
-在此基础上，当前还新增了统一配置和总入口：
+- [`run_pipeline.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/run_pipeline.py)
+- [`run_quarterly.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/run_quarterly.py)
+- [`run_stock_quarterly.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/run_stock_quarterly.py)
+- [`run_direct_disclosure.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/run_direct_disclosure.py)
+- [`run_direct_override.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/run_direct_override.py)
+- [`run_derived.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/run_derived.py)
+- [`run_indicators.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/run_indicators.py)
 
-- `configs/project.example.json`
-- `config_loader.py`
-- `run_pipeline.py`
-- `run_stock_quarterly.py`
-- `run_derived.py`
-- `run_indicators.py`
-
-对于“季报直拆数据”，当前已新增独立入口 `run_direct_disclosure.py`，对应模块位于 `direct_disclosure/quarterly_from_reports.py`。这一分支当前不自动并入主拆分流程，而是先独立输出候选公司、季度重组结果和回加校验结果，便于后续人工核验和选择性并回主样本。
-
-在此基础上，当前还新增了后处理覆盖入口 `run_direct_override.py`，用于把季报直拆结果覆盖回主流程季度结果，并同步输出覆盖审计表。
-
-### 推荐方式：标准脚本入口
-
-推荐后续每个季度都优先使用 `run_quarterly.py`，因为它比 notebook 更稳定、更适合复用。
-
-如果你想把三类输入文件路径统一收口，当前更推荐直接使用统一 JSON 配置：
+推荐后续每个季度都优先使用统一 JSON 配置：
 
 - `globals`：统一输出根目录
 - `flow`：流量数据通用拆分
@@ -306,9 +347,24 @@ flowchart LR
 
 配置模板见：
 
-- `configs/project.example.json`
+- [`configs/project.example.json`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/configs/project.example.json)
 
-示例：
+### 单任务运行示例
+
+如果你只想单独跑某一步，可以直接指定 `--task`。
+
+例如：
+
+```bash
+python run_quarterly.py --config configs/project.local.json --task income
+python run_stock_quarterly.py --config configs/project.local.json --task net_assets
+python run_direct_disclosure.py --config configs/project.local.json --task income
+python run_direct_override.py --config configs/project.local.json --task income
+python run_derived.py --config configs/project.local.json --task halfyear_income
+python run_indicators.py --config configs/project.local.json --task gross_margin
+```
+
+下面这种旧式命令行也仍然保留，适合临时调试：
 
 ```bash
 python run_quarterly.py \
@@ -347,21 +403,7 @@ python run_quarterly.py \
 
 ### 配置化运行方式
 
-当前推荐把三个不同来源的输入路径都写进同一份 JSON 配置中：
-
-1. 流量数据通用拆分输入
-2. 存量数据处理输入
-3. 特殊代码季报直拆输入
-
-其中，`derived` 和 `indicators` 里凡是需要再次读取原始存量 workbook 的任务，当前默认会继承 `stock.input_stock`，所以你不需要为了 `总资产` 或 `在建工程` 再重复填写一次同样的路径。
-
-同时建议把输出根目录放到一个全局变量里：
-
-- `globals.output_root`
-
-然后通过任务名选择具体运行项。
-
-也就是说，配置里可以只写相对输出路径，例如：
+配置里可以只写相对输出路径，例如：
 
 - `flow/单季营业收入.xlsx`
 - `stock/净资产.xlsx`
@@ -369,17 +411,6 @@ python run_quarterly.py \
 - `final/单季营业收入_final.xlsx`
 
 运行时会自动在 `output_root` 下拼出完整路径。
-
-例如：
-
-```bash
-python run_quarterly.py --config configs/project.example.json --task income
-python run_stock_quarterly.py --config configs/project.example.json --task net_assets
-python run_direct_disclosure.py --config configs/project.example.json --task income
-python run_direct_override.py --config configs/project.example.json --task income
-python run_derived.py --config configs/project.example.json --task halfyear_income
-python run_indicators.py --config configs/project.example.json --task gross_margin
-```
 
 如果希望按标准顺序一次运行配置中的多个模块，可以使用：
 
@@ -406,12 +437,13 @@ python run_pipeline.py --config configs/project.example.json --sections stock
 
 建议以后每个季度都按下面的顺序执行：
 
-1. 准备最新的 A 股申万二级行业历史季度数据。
-2. 准备最新的港股个股累计值数据。
-3. 运行 `run_quarterly.py` 生成三个指标的结果：
-   `营业收入`、`归母净利润`、`营业成本`
-4. 抽样检查输出结果。
-5. 如有需要，再用 notebook 做辅助分析或展示。
+1. 更新配置文件中的输入路径与 `globals.output_root`
+2. 跑 `flow`，生成通用单季结果
+3. 跑 `stock`，生成净资产和资本开支视图
+4. 如果当期有特殊代码季报数据，再跑 `direct_disclosure` 和 `override`
+5. 跑 `derived`，生成半年频中间表
+6. 跑 `indicators`，生成同比与比率指标
+7. 抽样检查输出结果和覆盖审计表
 
 对于包含季报直拆修正的指标，当前推荐的执行顺序是：
 
@@ -420,14 +452,6 @@ python run_pipeline.py --config configs/project.example.json --sections stock
 3. 人工确认校验表通过
 4. 运行 `run_direct_override.py`，生成最终修正季度结果和覆盖审计表
 5. 使用最终修正季度结果进入半年聚合和指标计算
-
-如果你希望把“半年频整合”和“指标计算”也纳入统一配置，当前建议的后续顺序是：
-
-1. 运行 `run_derived.py` 生成：
-   `半年营业收入`、`半年归母净利润`、`半年营业成本`、`半年净资产`、`半年总资产`
-2. 运行 `run_indicators.py` 生成：
-   `同比`、`毛利率`、`销售净利率`、`ROE`、`总资产周转率`、`年度投资指标`
-3. 如果已经把这些任务写进统一配置，则直接运行 `run_pipeline.py --config ...` 即可按顺序完成
 
 如果你已经把路径都写进配置文件，当前更顺手的方式会变成：
 
@@ -524,19 +548,19 @@ hk_analysis/
 
 后续我们会在此 README 基础上持续更新，重点包括：
 
-1. 增加统一配置文件，减少命令行参数输入成本。
+1. 优化 [`quarterly_split.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/quarterly_split.py) 的性能 warning，减少大表逐列插入带来的碎片化问题。
 2. 继续压缩流量处理逻辑中不同财年口径的重复代码。
-3. 继续扩展 `direct_disclosure/`，把“披露完整季报公司”的识别、直拆和覆盖流程做得更通用，而不局限于当前少数样本。
+3. 继续扩展 [`direct_disclosure/`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/direct_disclosure) ，把“披露完整季报公司”的识别、直拆和覆盖流程做得更通用。
 4. 为季报直拆分支补充更稳的输入标准化，例如 `是否日历年` 的格式兼容和更清晰的候选规则说明。
 5. 在合适时机补充数据质量检查和最小化测试。
-6. 等主流程完全稳定后，再考虑将 notebook 和脚本迁移到分层目录中。
+6. 等主流程完全稳定后，再考虑将 notebook 和脚本迁移到更清晰的分层目录中。
 
 ## 下一步可执行 Plan
 
 如果按“低风险、高收益”的顺序往下做，我建议下一阶段按下面推进：
 
-1. 配置化运行入口  
-   目标：把主拆分、季报直拆、覆盖层的常用参数收进配置文件，减少长命令和手工输错风险。
+1. 优化主拆分性能  
+   目标：处理 [`quarterly_split.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/quarterly_split.py) 当前的 `PerformanceWarning`，让全链路运行更安静也更稳。
 
 2. 季报直拆规则扩展  
    目标：保持当前 `CYT=3` 已落地的前提下，把“候选识别”和“已实现规则”更明确地区分开，并为未来 `CYT=2/4` 预留接口。
