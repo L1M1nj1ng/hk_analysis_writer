@@ -112,5 +112,101 @@
         "output_override_audit_relative": "final/单季营业成本_override_audit.xlsx"
       }
     }
+  },
+  "derived": {
+    "_comment": "基础衍生层：把季度结果继续整理成半年频中间表，供同比和比率指标使用。",
+    "tasks": {
+      "halfyear_income": {
+        "_comment": "营业收入半年频整合。若使用了特殊代码覆盖，建议输入 final 文件；若未使用覆盖，可改成 flow 文件。",
+        "kind": "flow_halfyear",
+        "input_quarterly_relative": "final/单季营业收入_final.xlsx",
+        "output_path_relative": "derived/半年营业收入.xlsx"
+      },
+      "halfyear_profit": {
+        "_comment": "归母净利润半年频整合。",
+        "kind": "flow_halfyear",
+        "input_quarterly_relative": "final/单季归母净利润_final.xlsx",
+        "output_path_relative": "derived/半年归母净利润.xlsx"
+      },
+      "halfyear_cost": {
+        "_comment": "营业成本半年频整合。",
+        "kind": "flow_halfyear",
+        "input_quarterly_relative": "final/单季营业成本_final.xlsx",
+        "output_path_relative": "derived/半年营业成本.xlsx"
+      },
+      "halfyear_net_assets": {
+        "_comment": "净资产半年频视图。这里基于 stock.净资产 的季度面板，直接取 Q2 -> H1、Q4 -> H2。",
+        "kind": "stock_halfyear",
+        "input_quarterly_relative": "stock/净资产.xlsx",
+        "output_path_relative": "derived/半年净资产.xlsx"
+      },
+      "halfyear_assets": {
+        "_comment": "总资产半年频视图。这里默认继承 stock.input_stock，不需要再重复填 workbook 路径；直接从原始 workbook 的总资产 sheet 取 06-30 -> H1、12-31 -> H2。",
+        "kind": "asset_halfyear",
+        "sheet_name": "总资产",
+        "output_path_relative": "derived/半年总资产.xlsx"
+      }
+    }
+  },
+  "indicators": {
+    "_comment": "指标计算层：在 derived 的半年频中间表基础上生成同比、利润率、ROE、周转率和年度投资指标。",
+    "tasks": {
+      "income_yoy": {
+        "_comment": "营业收入同比。",
+        "kind": "yoy",
+        "input_halfyear_relative": "derived/半年营业收入.xlsx",
+        "output_path_relative": "indicators/半年营业收入同比.xlsx"
+      },
+      "profit_yoy": {
+        "_comment": "归母净利润同比。",
+        "kind": "yoy",
+        "input_halfyear_relative": "derived/半年归母净利润.xlsx",
+        "output_path_relative": "indicators/半年归母净利润同比.xlsx"
+      },
+      "gross_margin": {
+        "_comment": "半年毛利率与 TTM 毛利率。",
+        "kind": "gross_margin",
+        "input_revenue_halfyear_relative": "derived/半年营业收入.xlsx",
+        "input_cost_halfyear_relative": "derived/半年营业成本.xlsx",
+        "output_halfyear_relative": "indicators/半年毛利率.xlsx",
+        "output_ttm_relative": "indicators/TTM半年毛利率.xlsx"
+      },
+      "net_margin": {
+        "_comment": "半年销售净利率与 TTM 销售净利率。",
+        "kind": "net_margin",
+        "input_revenue_halfyear_relative": "derived/半年营业收入.xlsx",
+        "input_profit_halfyear_relative": "derived/半年归母净利润.xlsx",
+        "output_halfyear_relative": "indicators/半年销售净利率.xlsx",
+        "output_ttm_relative": "indicators/TTM半年销售净利率.xlsx"
+      },
+      "roe": {
+        "_comment": "半年 ROE 与 TTM ROE。",
+        "kind": "roe",
+        "input_profit_halfyear_relative": "derived/半年归母净利润.xlsx",
+        "input_equity_halfyear_relative": "derived/半年净资产.xlsx",
+        "output_halfyear_relative": "indicators/半年ROE.xlsx",
+        "output_ttm_relative": "indicators/TTM半年ROE.xlsx"
+      },
+      "asset_turnover": {
+        "_comment": "TTM 总资产周转率。",
+        "kind": "asset_turnover",
+        "input_revenue_halfyear_relative": "derived/半年营业收入.xlsx",
+        "input_assets_halfyear_relative": "derived/半年总资产.xlsx",
+        "output_path_relative": "indicators/TTM总资产周转率_半年频.xlsx"
+      },
+      "investment": {
+        "_comment": "年度投资指标。资本开支输入使用 stock.capex_view 的输出；input_workbook 默认继承 stock.input_stock，不需要重复填写。",
+        "kind": "investment",
+        "input_capex_quarterly_relative": "stock/资本开支.xlsx",
+        "cwip_sheet_name": "在建工程",
+        "min_nonzero_count": 10,
+        "output_capex_yearly_relative": "indicators/年度资本开支.xlsx",
+        "output_cwip_yearly_relative": "indicators/年末在建工程.xlsx",
+        "output_proxy_yearly_relative": "indicators/年度投资代理值.xlsx",
+        "output_capex_yoy_relative": "indicators/年度资本开支同比.xlsx",
+        "output_cwip_yoy_relative": "indicators/在建工程同比.xlsx",
+        "output_proxy_yoy_relative": "indicators/年度投资代理值同比.xlsx"
+      }
+    }
   }
 }

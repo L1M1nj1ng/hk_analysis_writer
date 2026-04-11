@@ -63,6 +63,20 @@ def _resolve_relative_paths(config: dict, task_options: dict) -> dict:
     return resolved
 
 
+def _inject_shared_inputs(config: dict, task_options: dict) -> dict:
+    resolved = deepcopy(task_options)
+    stock_section = config.get("stock", {})
+    stock_input = stock_section.get("input_stock")
+
+    if stock_input not in (None, ""):
+        if resolved.get("input_stock") in (None, ""):
+            resolved["input_stock"] = stock_input
+        if resolved.get("input_workbook") in (None, ""):
+            resolved["input_workbook"] = stock_input
+
+    return resolved
+
+
 def resolve_task_config(config: dict, section_name: str, task_name: str | None = None) -> tuple[str, dict]:
     if section_name not in config:
         raise ValueError(f"配置中缺少 section: {section_name}")
@@ -90,6 +104,7 @@ def resolve_task_config(config: dict, section_name: str, task_name: str | None =
         raise ValueError(f"{section_name}.{task_name} 必须是对象")
 
     merged = _deep_merge(defaults, task_config)
+    merged = _inject_shared_inputs(config, merged)
     return task_name, _resolve_relative_paths(config, merged)
 
 
@@ -111,6 +126,7 @@ def iter_section_tasks(config: dict, section_name: str) -> list[tuple[str, dict]
         if not isinstance(task_config, dict):
             continue
         merged = _deep_merge(defaults, task_config)
+        merged = _inject_shared_inputs(config, merged)
         resolved_tasks.append((task_name, _resolve_relative_paths(config, merged)))
     return resolved_tasks
 

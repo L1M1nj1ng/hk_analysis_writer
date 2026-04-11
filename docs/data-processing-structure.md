@@ -94,9 +94,17 @@
 
 当前仍未完成的部分主要是：
 
-- 配置化运行入口
 - 更完整的输入校验
 - 更多存量指标的扩展接口
+
+其中，配置化运行入口已经扩展到：
+
+- `flow`
+- `stock`
+- `direct_disclosure`
+- `override`
+- `derived`
+- `indicators`
 
 ### 已识别优化项
 
@@ -194,12 +202,14 @@ hk_analysis/
 当前已落地的模块包括：
 
 - `halfyear.py`：从单季流量数据生成 `H1 / H2`
+- `run_derived.py`：按统一配置生成半年频中间表
 - `yoy.py`：半年同比
 - `gross_margin.py`：半年毛利率与 TTM 毛利率
 - `net_margin.py`：半年销售净利率与 TTM 销售净利率
 - `roe.py`：半年 ROE 与 TTM ROE
 - `asset_turnover.py`：TTM 总资产周转率
 - `investment.py`：年度资本开支、年末在建工程、年度投资代理值及其同比
+- `run_indicators.py`：按统一配置调度指标报表输出
 
 这层的核心原则是：
 

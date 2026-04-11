@@ -283,6 +283,8 @@ flowchart LR
 - `config_loader.py`
 - `run_pipeline.py`
 - `run_stock_quarterly.py`
+- `run_derived.py`
+- `run_indicators.py`
 
 对于“季报直拆数据”，当前已新增独立入口 `run_direct_disclosure.py`，对应模块位于 `direct_disclosure/quarterly_from_reports.py`。这一分支当前不自动并入主拆分流程，而是先独立输出候选公司、季度重组结果和回加校验结果，便于后续人工核验和选择性并回主样本。
 
@@ -299,6 +301,8 @@ flowchart LR
 - `stock`：存量数据处理
 - `direct_disclosure`：特殊代码季报直拆
 - `override`：直拆结果覆盖回主流程结果
+- `derived`：季度结果生成半年频中间表
+- `indicators`：同比、利润率、ROE、周转率和年度投资指标
 
 配置模板见：
 
@@ -349,6 +353,8 @@ python run_quarterly.py \
 2. 存量数据处理输入
 3. 特殊代码季报直拆输入
 
+其中，`derived` 和 `indicators` 里凡是需要再次读取原始存量 workbook 的任务，当前默认会继承 `stock.input_stock`，所以你不需要为了 `总资产` 或 `在建工程` 再重复填写一次同样的路径。
+
 同时建议把输出根目录放到一个全局变量里：
 
 - `globals.output_root`
@@ -371,6 +377,8 @@ python run_quarterly.py --config configs/project.example.json --task income
 python run_stock_quarterly.py --config configs/project.example.json --task net_assets
 python run_direct_disclosure.py --config configs/project.example.json --task income
 python run_direct_override.py --config configs/project.example.json --task income
+python run_derived.py --config configs/project.example.json --task halfyear_income
+python run_indicators.py --config configs/project.example.json --task gross_margin
 ```
 
 如果希望按标准顺序一次运行配置中的多个模块，可以使用：
@@ -384,6 +392,15 @@ python run_pipeline.py --config configs/project.example.json
 ```bash
 python run_pipeline.py --config configs/project.example.json --sections stock
 ```
+
+当前 `run_pipeline.py` 的标准 section 顺序已经扩展为：
+
+1. `flow`
+2. `stock`
+3. `direct_disclosure`
+4. `override`
+5. `derived`
+6. `indicators`
 
 ### 推荐季度工作流
 
@@ -403,6 +420,14 @@ python run_pipeline.py --config configs/project.example.json --sections stock
 3. 人工确认校验表通过
 4. 运行 `run_direct_override.py`，生成最终修正季度结果和覆盖审计表
 5. 使用最终修正季度结果进入半年聚合和指标计算
+
+如果你希望把“半年频整合”和“指标计算”也纳入统一配置，当前建议的后续顺序是：
+
+1. 运行 `run_derived.py` 生成：
+   `半年营业收入`、`半年归母净利润`、`半年营业成本`、`半年净资产`、`半年总资产`
+2. 运行 `run_indicators.py` 生成：
+   `同比`、`毛利率`、`销售净利率`、`ROE`、`总资产周转率`、`年度投资指标`
+3. 如果已经把这些任务写进统一配置，则直接运行 `run_pipeline.py --config ...` 即可按顺序完成
 
 如果你已经把路径都写进配置文件，当前更顺手的方式会变成：
 

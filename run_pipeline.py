@@ -1,8 +1,10 @@
 import argparse
 
 from config_loader import iter_section_tasks, load_project_config
+from run_derived import run_derived_task
 from run_direct_disclosure import run_direct_disclosure_task
 from run_direct_override import run_direct_override_task
+from run_indicators import run_indicator_task
 from run_quarterly import run_flow_task
 from run_stock_quarterly import run_stock_task
 
@@ -12,8 +14,10 @@ SECTION_RUNNERS = {
     "stock": run_stock_task,
     "direct_disclosure": run_direct_disclosure_task,
     "override": run_direct_override_task,
+    "derived": run_derived_task,
+    "indicators": run_indicator_task,
 }
-DEFAULT_SECTION_ORDER = ["flow", "stock", "direct_disclosure", "override"]
+DEFAULT_SECTION_ORDER = ["flow", "stock", "direct_disclosure", "override", "derived", "indicators"]
 
 
 def build_parser():
@@ -51,4 +55,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

@@ -69,6 +69,40 @@ def calculate_flow_halfyear(
     return calculate_flow_halfyear_from_frame(df_quarterly, info_cols=info_cols)
 
 
+def calculate_stock_halfyear_from_quarterly_frame(
+    df_quarterly: pd.DataFrame,
+    info_cols: list[str] | None = None,
+) -> pd.DataFrame:
+    """
+    Build H1 / H2 point-in-time views from a standardized stock quarterly panel.
+
+    H1 maps to Q2 and H2 maps to Q4.
+    """
+    resolved_info_cols = _resolve_info_columns(df_quarterly, info_cols=info_cols)
+    years = _resolve_quarter_years(df_quarterly)
+
+    df_halfyear = df_quarterly[resolved_info_cols].copy()
+
+    for year in years:
+        q2 = f"{year}Q2"
+        q4 = f"{year}Q4"
+        h1 = f"{year}H1"
+        h2 = f"{year}H2"
+
+        df_halfyear[h1] = df_quarterly[q2] if q2 in df_quarterly.columns else pd.NA
+        df_halfyear[h2] = df_quarterly[q4] if q4 in df_quarterly.columns else pd.NA
+
+    return df_halfyear
+
+
+def calculate_stock_halfyear_from_quarterly(
+    input_quarterly_path: str | Path,
+    info_cols: list[str] | None = None,
+) -> pd.DataFrame:
+    df_quarterly = pd.read_excel(input_quarterly_path)
+    return calculate_stock_halfyear_from_quarterly_frame(df_quarterly, info_cols=info_cols)
+
+
 def write_halfyear_output(
     df_halfyear: pd.DataFrame,
     output_path: str | Path,
