@@ -1,0 +1,116 @@
+{
+  "_comment": "这是统一配置模板。你每个季度主要修改三类输入文件路径，以及 globals.output_root。",
+  "globals": {
+    "_comment": "统一输出根目录。下面所有 *_relative 路径都会自动拼接到这里。",
+    "output_root": "../output/current_quarter"
+  },
+  "flow": {
+    "_comment": "流量数据通用拆分：这里填 A 股行业历史季度数据和港股累计值数据。",
+    "_input_quarterly_comment": "这里填 A 股申万二级行业历史季度数据 Excel，例如：季节性计算2025中报.xlsx",
+    "input_quarterly": "/path/to/A股行业历史季度数据.xlsx",
+    "_input_cumulative_comment": "这里填港股个股累计值 Excel，例如：！港股通更新2025中报-快照1.xlsx",
+    "input_cumulative": "/path/to/港股累计值数据.xlsx",
+    "_use_timestamp_comment": "true 表示输出文件名自动追加时间戳，false 表示固定文件名输出。",
+    "use_timestamp": false,
+    "tasks": {
+      "income": {
+        "_comment": "营业收入通用拆分任务。",
+        "sheet_name": "营业收入",
+        "output_path_relative": "flow/单季营业收入.xlsx"
+      },
+      "profit": {
+        "_comment": "归母净利润通用拆分任务。",
+        "sheet_name": "归母净利润",
+        "output_path_relative": "flow/单季归母净利润.xlsx"
+      },
+      "cost": {
+        "_comment": "营业成本通用拆分任务。",
+        "sheet_name": "营业成本",
+        "output_path_relative": "flow/单季营业成本.xlsx"
+      }
+    }
+  },
+  "stock": {
+    "_comment": "存量数据处理：这里通常填包含多个 sheet 的港股原始 workbook。",
+    "_input_stock_comment": "这里填港股原始 workbook，例如：！港股通更新2025中报-快照1.xlsx",
+    "input_stock": "/path/to/港股原始workbook.xlsx",
+    "use_timestamp": false,
+    "tasks": {
+      "net_assets": {
+        "_comment": "净资产季度化任务。",
+        "mode": "quarterly",
+        "sheet_name": "股东权益(净资产)",
+        "output_path_relative": "stock/净资产.xlsx"
+      },
+      "capex_view": {
+        "_comment": "资本开支报告期视图任务，只重标季度标签，不补齐完整季频。",
+        "mode": "report_view",
+        "sheet_name": "资本开支",
+        "output_path_relative": "stock/资本开支.xlsx"
+      }
+    }
+  },
+  "direct_disclosure": {
+    "_comment": "特殊代码季报直拆：这里填你单独拉取的、包含一季报/中报/三季报/年报四个披露点的数据。",
+    "_input_cumulative_comment": "这里不是通用累计值文件，而是特殊代码单独拉取的披露数据文件。",
+    "input_cumulative": "/path/to/特殊代码单独披露数据.xlsx",
+    "_codes_comment": "这里填需要进入季报直拆分支的公司代码，多个代码用逗号分隔。",
+    "codes": "9988.HK,0992.HK",
+    "_supported_cyt_comment": "当前代码只实现了 CYT=3，所以这里默认写 [3]。",
+    "supported_cyt": [
+      3
+    ],
+    "tasks": {
+      "income": {
+        "_comment": "营业收入季报直拆任务。",
+        "sheet_name": "营业收入",
+        "output_quarterly_relative": "direct/单季营业收入_direct.xlsx",
+        "output_validation_relative": "direct/营业收入_validation.xlsx",
+        "output_candidates_relative": "direct/营业收入_candidates.xlsx"
+      },
+      "profit": {
+        "_comment": "归母净利润季报直拆任务。",
+        "sheet_name": "归母净利润",
+        "output_quarterly_relative": "direct/单季归母净利润_direct.xlsx",
+        "output_validation_relative": "direct/归母净利润_validation.xlsx",
+        "output_candidates_relative": "direct/归母净利润_candidates.xlsx"
+      },
+      "cost": {
+        "_comment": "营业成本季报直拆任务。",
+        "sheet_name": "营业成本",
+        "output_quarterly_relative": "direct/单季营业成本_direct.xlsx",
+        "output_validation_relative": "direct/营业成本_validation.xlsx",
+        "output_candidates_relative": "direct/营业成本_candidates.xlsx"
+      }
+    }
+  },
+  "override": {
+    "_comment": "后处理覆盖层：把季报直拆结果覆盖回主流程季度结果。",
+    "_codes_comment": "通常与 direct_disclosure.codes 保持一致。",
+    "codes": "9988.HK,0992.HK",
+    "source_label": "direct_disclosure",
+    "tasks": {
+      "income": {
+        "_comment": "营业收入覆盖任务。input_main_quarterly_relative 指向 flow 输出，input_direct_quarterly_relative 指向 direct 输出。",
+        "input_main_quarterly_relative": "flow/单季营业收入.xlsx",
+        "input_direct_quarterly_relative": "direct/单季营业收入_direct.xlsx",
+        "output_final_quarterly_relative": "final/单季营业收入_final.xlsx",
+        "output_override_audit_relative": "final/单季营业收入_override_audit.xlsx"
+      },
+      "profit": {
+        "_comment": "归母净利润覆盖任务。",
+        "input_main_quarterly_relative": "flow/单季归母净利润.xlsx",
+        "input_direct_quarterly_relative": "direct/单季归母净利润_direct.xlsx",
+        "output_final_quarterly_relative": "final/单季归母净利润_final.xlsx",
+        "output_override_audit_relative": "final/单季归母净利润_override_audit.xlsx"
+      },
+      "cost": {
+        "_comment": "营业成本覆盖任务。",
+        "input_main_quarterly_relative": "flow/单季营业成本.xlsx",
+        "input_direct_quarterly_relative": "direct/单季营业成本_direct.xlsx",
+        "output_final_quarterly_relative": "final/单季营业成本_final.xlsx",
+        "output_override_audit_relative": "final/单季营业成本_override_audit.xlsx"
+      }
+    }
+  }
+}

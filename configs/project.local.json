@@ -1,0 +1,40 @@
+{
+  "globals": {
+    "output_root": "../output/20250901_local_test"
+  },
+  "flow": {
+    "input_quarterly": "/Users/administrator/Documents/博士后/研究所/20250901/季节性计算2025中报.xlsx",
+    "input_cumulative": "/Users/administrator/Documents/博士后/研究所/20250901/！港股通更新2025中报-快照1.xlsx",
+    "use_timestamp": false,
+    "tasks": {
+      "income": {
+        "sheet_name": "营业收入",
+        "output_path_relative": "flow/单季营业收入.xlsx"
+      },
+      "profit": {
+        "sheet_name": "归母净利润",
+        "output_path_relative": "flow/单季归母净利润.xlsx"
+      },
+      "cost": {
+        "sheet_name": "营业成本",
+        "output_path_relative": "flow/单季营业成本.xlsx"
+      }
+    }
+  },
+  "stock": {
+    "input_stock": "/Users/administrator/Documents/博士后/研究所/20250901/！港股通更新2025中报-快照1.xlsx",
+    "use_timestamp": false,
+    "tasks": {
+      "net_assets": {
+        "mode": "quarterly",
+        "sheet_name": "股东权益(净资产)",
+        "output_path_relative": "stock/净资产.xlsx"
+      },
+      "capex_view": {
+        "mode": "report_view",
+        "sheet_name": "资本开支",
+        "output_path_relative": "stock/资本开支.xlsx"
+      }
+    }
+  }
+}

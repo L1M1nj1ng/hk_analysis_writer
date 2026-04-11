@@ -277,6 +277,13 @@ flowchart LR
 1. 标准脚本入口 `run_quarterly.py`
 2. notebook 辅助入口
 
+在此基础上，当前还新增了统一配置和总入口：
+
+- `configs/project.example.json`
+- `config_loader.py`
+- `run_pipeline.py`
+- `run_stock_quarterly.py`
+
 对于“季报直拆数据”，当前已新增独立入口 `run_direct_disclosure.py`，对应模块位于 `direct_disclosure/quarterly_from_reports.py`。这一分支当前不自动并入主拆分流程，而是先独立输出候选公司、季度重组结果和回加校验结果，便于后续人工核验和选择性并回主样本。
 
 在此基础上，当前还新增了后处理覆盖入口 `run_direct_override.py`，用于把季报直拆结果覆盖回主流程季度结果，并同步输出覆盖审计表。
@@ -284,6 +291,18 @@ flowchart LR
 ### 推荐方式：标准脚本入口
 
 推荐后续每个季度都优先使用 `run_quarterly.py`，因为它比 notebook 更稳定、更适合复用。
+
+如果你想把三类输入文件路径统一收口，当前更推荐直接使用统一 JSON 配置：
+
+- `globals`：统一输出根目录
+- `flow`：流量数据通用拆分
+- `stock`：存量数据处理
+- `direct_disclosure`：特殊代码季报直拆
+- `override`：直拆结果覆盖回主流程结果
+
+配置模板见：
+
+- `configs/project.example.json`
 
 示例：
 
@@ -322,6 +341,50 @@ python run_quarterly.py \
 - `--end-year`：手动指定结束年份
 - `--no-timestamp`：不在输出文件名后追加时间戳
 
+### 配置化运行方式
+
+当前推荐把三个不同来源的输入路径都写进同一份 JSON 配置中：
+
+1. 流量数据通用拆分输入
+2. 存量数据处理输入
+3. 特殊代码季报直拆输入
+
+同时建议把输出根目录放到一个全局变量里：
+
+- `globals.output_root`
+
+然后通过任务名选择具体运行项。
+
+也就是说，配置里可以只写相对输出路径，例如：
+
+- `flow/单季营业收入.xlsx`
+- `stock/净资产.xlsx`
+- `direct/单季营业收入_direct.xlsx`
+- `final/单季营业收入_final.xlsx`
+
+运行时会自动在 `output_root` 下拼出完整路径。
+
+例如：
+
+```bash
+python run_quarterly.py --config configs/project.example.json --task income
+python run_stock_quarterly.py --config configs/project.example.json --task net_assets
+python run_direct_disclosure.py --config configs/project.example.json --task income
+python run_direct_override.py --config configs/project.example.json --task income
+```
+
+如果希望按标准顺序一次运行配置中的多个模块，可以使用：
+
+```bash
+python run_pipeline.py --config configs/project.example.json
+```
+
+如果只想运行其中某一类模块，可以加：
+
+```bash
+python run_pipeline.py --config configs/project.example.json --sections stock
+```
+
 ### 推荐季度工作流
 
 建议以后每个季度都按下面的顺序执行：
@@ -340,6 +403,12 @@ python run_quarterly.py \
 3. 人工确认校验表通过
 4. 运行 `run_direct_override.py`，生成最终修正季度结果和覆盖审计表
 5. 使用最终修正季度结果进入半年聚合和指标计算
+
+如果你已经把路径都写进配置文件，当前更顺手的方式会变成：
+
+1. 修改配置文件中的三个输入路径
+2. 运行 `run_pipeline.py --config ...`
+3. 检查输出和覆盖审计表
 
 ### notebook 方式
 
