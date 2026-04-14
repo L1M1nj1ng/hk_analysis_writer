@@ -10,6 +10,21 @@ import pandas as pd
 DEFAULT_FLOW_SHEETS = ("营业收入", "归母净利润", "营业成本")
 CYT_VALUES = (1, 2, 3, 4)
 REPORT_DATE_PATTERN = ("%Y-06-30", "%Y-12-31")
+RAW_FEATURE_SHEET = "【表】"
+RAW_METRIC_SPECS = {
+    "营业收入": {
+        "raw_sheet_name": "单季营业收入",
+        "repair_misaligned_q4": False,
+    },
+    "归母净利润": {
+        "raw_sheet_name": "单季归母净利润",
+        "repair_misaligned_q4": True,
+    },
+    "营业成本": {
+        "raw_sheet_name": "单季营业成本",
+        "repair_misaligned_q4": False,
+    },
+}
 
 
 @dataclass
@@ -37,6 +52,7 @@ class ASharePreprocessResult:
     filtered_workbook_path: str
     workbook_sheets: list[str]
     sheet_row_counts: dict[str, int]
+    source_mode: str
     support_check_passed: bool
     support_check_summary: list[SupportSummary]
     support_check_issues: list[SupportIssue]
@@ -50,6 +66,25 @@ def _normalize_date_columns(df: pd.DataFrame) -> pd.DataFrame:
         if not pd.isna(parsed):
             rename_map[col] = parsed.strftime("%Y-%m-%d")
     return df.rename(columns=rename_map)
+
+
+def _normalize_date_columns_preserve_duplicates(columns: Iterable[object]) -> list[str]:
+    normalized: list[str] = []
+    seen: dict[str, int] = {}
+    for col in columns:
+        if isinstance(col, pd.Timestamp):
+            label = col.strftime("%Y-%m-%d")
+        else:
+            label = str(col)
+            parsed = pd.to_datetime(label, errors="coerce")
+            if not pd.isna(parsed):
+                label = parsed.strftime("%Y-%m-%d")
+
+        seen[label] = seen.get(label, 0) + 1
+        if seen[label] > 1:
+            label = f"{label}__dup{seen[label] - 1}"
+        normalized.append(label)
+    return normalized
 
 
 def _sort_date_columns(columns: Iterable[str]) -> list[str]:
@@ -66,6 +101,89 @@ def _sort_date_columns(columns: Iterable[str]) -> list[str]:
 def _validate_ashare_sheet(df: pd.DataFrame, sheet_name: str) -> None:
     if "二级行业" not in df.columns:
         raise ValueError(f"A股 sheet 缺少二级行业列: {sheet_name}")
+
+
+def _repair_profit_q4_misalignment(columns: list[str]) -> list[str]:
+    repaired = list(columns)
+    if "2024-12-31" in repaired and "2024-12-31__dup1" in repaired and "2023-12-31" not in repaired:
+        first_idx = repaired.index("2024-12-31")
+        dup_idx = repaired.index("2024-12-31__dup1")
+        repaired[first_idx] = "2023-12-31"
+        repaired[dup_idx] = "2024-12-31"
+    return repaired
+
+
+def _build_industry_frame_from_raw_metric_workbook(
+    input_workbook: str | Path,
+    metric: str,
+) -> pd.DataFrame:
+    if metric not in RAW_METRIC_SPECS:
+        raise ValueError(f"尚未支持从原始单指标 workbook 聚合该指标: {metric}")
+
+    spec = RAW_METRIC_SPECS[metric]
+    workbook = pd.ExcelFile(input_workbook)
+    raw_sheet_name = str(spec["raw_sheet_name"])
+    missing_sheets = [sheet for sheet in (raw_sheet_name, RAW_FEATURE_SHEET) if sheet not in workbook.sheet_names]
+    if missing_sheets:
+        raise ValueError(f"原始A股 workbook 缺少必需 sheet: {missing_sheets}")
+
+    df_value = pd.read_excel(input_workbook, sheet_name=raw_sheet_name, header=[1])
+    df_features = pd.read_excel(input_workbook, sheet_name=RAW_FEATURE_SHEET, header=[1])
+
+    df_value.columns = _normalize_date_columns_preserve_duplicates(df_value.columns)
+    if bool(spec["repair_misaligned_q4"]):
+        df_value.columns = _repair_profit_q4_misalignment(list(df_value.columns))
+
+    if "证券代码" not in df_value.columns:
+        raise ValueError(f"原始A股数值表缺少证券代码列: {raw_sheet_name}")
+
+    df_value["证券代码"] = df_value["证券代码"].astype(str)
+    date_cols = _sort_date_columns(
+        [
+            col
+            for col in df_value.columns
+            if str(col)[:4].isdigit() and "__dup" not in str(col)
+        ]
+    )
+    df_value[date_cols] = df_value[date_cols].replace("无", pd.NA)
+    df_value[date_cols] = df_value[date_cols].apply(pd.to_numeric, errors="coerce")
+
+    if not {"证券代码", "二级行业", "板块"}.issubset(df_features.columns):
+        raise ValueError(f"原始A股特征表缺少必需列: {RAW_FEATURE_SHEET}")
+
+    df_features_filtered = df_features[["证券代码", "二级行业", "板块"]].copy()
+    df_features_filtered["证券代码"] = df_features_filtered["证券代码"].astype(str)
+    df_features_filtered = df_features_filtered[df_features_filtered["板块"] != "北证"]
+
+    merged = df_value.merge(
+        df_features_filtered[["证券代码", "二级行业"]],
+        on="证券代码",
+        how="left",
+    )
+    grouped = (
+        merged.groupby("二级行业")[date_cols]
+        .sum(min_count=1)
+        .reset_index()
+    )
+    return grouped[["二级行业"] + date_cols].copy()
+
+
+def build_filtered_ashare_frames_from_raw_metric_workbooks(
+    raw_metric_workbooks: dict[str, str | Path],
+    enabled_sheets: Iterable[str] = DEFAULT_FLOW_SHEETS,
+) -> dict[str, pd.DataFrame]:
+    enabled_set = list(enabled_sheets)
+    missing_metrics = [metric for metric in enabled_set if metric not in raw_metric_workbooks]
+    if missing_metrics:
+        raise ValueError(f"缺少原始A股单指标 workbook 配置: {missing_metrics}")
+
+    frames: dict[str, pd.DataFrame] = {}
+    for metric in enabled_set:
+        frames[metric] = _build_industry_frame_from_raw_metric_workbook(
+            input_workbook=raw_metric_workbooks[metric],
+            metric=metric,
+        )
+    return frames
 
 
 def build_filtered_ashare_frames(
@@ -287,15 +405,27 @@ def _default_next_actions(has_issue: bool) -> list[str]:
 
 
 def preprocess_ashare_workbook(
-    input_ashare_workbook: str | Path,
+    input_ashare_workbook: str | Path | None,
     output_filtered_workbook: str | Path,
     input_hk_standard_workbook: str | Path,
     enabled_sheets: Iterable[str] = DEFAULT_FLOW_SHEETS,
+    raw_metric_workbooks: dict[str, str | Path] | None = None,
 ) -> ASharePreprocessResult:
-    workbook_frames = build_filtered_ashare_frames(
-        input_ashare_workbook=input_ashare_workbook,
-        enabled_sheets=enabled_sheets,
-    )
+    if raw_metric_workbooks:
+        workbook_frames = build_filtered_ashare_frames_from_raw_metric_workbooks(
+            raw_metric_workbooks=raw_metric_workbooks,
+            enabled_sheets=enabled_sheets,
+        )
+        source_mode = "raw_metric_workbooks"
+    else:
+        if input_ashare_workbook is None:
+            raise ValueError("缺少 A股输入：请提供 input_ashare_workbook 或 raw_metric_workbooks")
+        workbook_frames = build_filtered_ashare_frames(
+            input_ashare_workbook=input_ashare_workbook,
+            enabled_sheets=enabled_sheets,
+        )
+        source_mode = "filtered_workbook"
+
     summaries, issues = check_ashare_support_for_hk_split(
         ashare_frames=workbook_frames,
         hk_standard_workbook=input_hk_standard_workbook,
@@ -306,6 +436,7 @@ def preprocess_ashare_workbook(
         filtered_workbook_path=filtered_workbook_path,
         workbook_sheets=list(workbook_frames.keys()),
         sheet_row_counts={sheet_name: len(df) for sheet_name, df in workbook_frames.items()},
+        source_mode=source_mode,
         support_check_passed=not issues,
         support_check_summary=summaries,
         support_check_issues=issues,

@@ -8,7 +8,10 @@ def build_parser():
     parser = argparse.ArgumentParser(description="预处理A股季度历史 workbook，并检查是否足以支撑当前港股拆分。")
     parser.add_argument("--config", default=None, help="统一 JSON 配置文件路径")
     parser.add_argument("--task", default=None, help="配置文件中的 preprocess_a_share 任务名")
-    parser.add_argument("--input-ashare-workbook", default=None, help="A股季度历史 workbook 路径")
+    parser.add_argument("--input-ashare-workbook", default=None, help="已按二级行业整理好的 A股季度历史 workbook 路径")
+    parser.add_argument("--raw-income-workbook", default=None, help="原始 A股营业收入单指标 workbook 路径")
+    parser.add_argument("--raw-profit-workbook", default=None, help="原始 A股归母净利润单指标 workbook 路径")
+    parser.add_argument("--raw-cost-workbook", default=None, help="原始 A股营业成本单指标 workbook 路径")
     parser.add_argument("--output-filtered-workbook", default=None, help="筛选后的A股 workbook 输出路径")
     parser.add_argument("--input-hk-standard-workbook", default=None, help="港股标准主 workbook 路径")
     parser.add_argument(
@@ -32,6 +35,19 @@ def _validate_required(options: dict, required_fields: list[str]) -> None:
         raise ValueError(f"缺少必需参数: {missing}")
 
 
+def _parse_raw_metric_workbooks(args, options: dict) -> dict[str, str] | None:
+    raw_metric_workbooks = dict(options.get("raw_metric_workbooks") or {})
+    cli_mapping = {
+        "营业收入": args.raw_income_workbook,
+        "归母净利润": args.raw_profit_workbook,
+        "营业成本": args.raw_cost_workbook,
+    }
+    for metric, path in cli_mapping.items():
+        if path is not None:
+            raw_metric_workbooks[metric] = path
+    return raw_metric_workbooks or None
+
+
 def _load_task_options(args) -> tuple[str | None, dict]:
     options = {}
     task_name = args.task
@@ -50,6 +66,10 @@ def _load_task_options(args) -> tuple[str | None, dict]:
 
     if args.enabled_sheets is not None:
         options["enabled_sheets"] = _parse_csv_list(args.enabled_sheets)
+
+    raw_metric_workbooks = _parse_raw_metric_workbooks(args, options)
+    if raw_metric_workbooks is not None:
+        options["raw_metric_workbooks"] = raw_metric_workbooks
 
     return task_name, options
 
@@ -79,18 +99,19 @@ def _print_support_summary(result) -> None:
 
 
 def run_preprocess_ashare_task(options: dict, task_name: str | None = None):
-    _validate_required(
-        options,
-        ["input_ashare_workbook", "output_filtered_workbook", "input_hk_standard_workbook"],
-    )
+    if not options.get("input_ashare_workbook") and not options.get("raw_metric_workbooks"):
+        raise ValueError("缺少A股输入：请提供 input_ashare_workbook 或 raw_metric_workbooks")
+    _validate_required(options, ["output_filtered_workbook", "input_hk_standard_workbook"])
     ensure_parent_dir(options["output_filtered_workbook"])
     result = preprocess_ashare_workbook(
-        input_ashare_workbook=options["input_ashare_workbook"],
+        input_ashare_workbook=options.get("input_ashare_workbook"),
         output_filtered_workbook=options["output_filtered_workbook"],
         input_hk_standard_workbook=options["input_hk_standard_workbook"],
         enabled_sheets=options.get("enabled_sheets") or ("营业收入", "归母净利润", "营业成本"),
+        raw_metric_workbooks=options.get("raw_metric_workbooks"),
     )
     print(f"Done: {task_name or 'preprocess_a_share'}")
+    print(f"Source mode: {result.source_mode}")
     print(f"Filtered workbook: {result.filtered_workbook_path}")
     print(f"Workbook sheets: {result.workbook_sheets}")
     _print_support_summary(result)

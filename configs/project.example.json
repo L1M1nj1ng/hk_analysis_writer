@@ -37,8 +37,14 @@
     "_comment": "A股季度历史预处理层：筛出当前 flow 真正需要的原料 sheet，并检查是否足以支撑当前港股拆分。",
     "tasks": {
       "flow_inputs": {
-        "_comment": "这里填A股季度历史 workbook，以及港股标准主 workbook。该任务只输出筛选后的A股 workbook，并在任务结果里直接打印 support check 摘要。",
+        "_comment": "这里有两种输入方式二选一：1) 填 input_ashare_workbook，表示已经按二级行业整理好的A股季度历史 workbook；2) 填 raw_metric_workbooks，表示从三份原始单指标 workbook 直接聚合出二级行业结果。",
         "input_ashare_workbook": "/path/to/A股季度历史workbook.xlsx",
+        "_raw_metric_workbooks_comment": "如果你手里只有原始单指标文件，就在这里分别填写。模块会按统一口径处理：无->NaN、过滤北证、个股清洗后按二级行业直接加总；归母净利润还会自动修正已知的 2023-12-31 错位列。",
+        "raw_metric_workbooks": {
+          "营业收入": "/path/to/！【营业收入-单季+环比+累计+TTM】.xlsx",
+          "归母净利润": "/path/to/！【归母净利润-单季+环比+累计+TTM】.xlsx",
+          "营业成本": "/path/to/！【营业成本-单季+环比+累计+TTM】.xlsx"
+        },
         "input_hk_standard_workbook": "/path/to/standard_workbook.xlsx",
         "output_filtered_workbook_relative": "preprocess/a_share_quarterly_filtered.xlsx",
         "enabled_sheets": [
