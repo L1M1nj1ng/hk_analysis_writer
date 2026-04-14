@@ -4,10 +4,12 @@
 
 当前仓库已经形成一条相对完整的处理链：
 
-1. 原始数据标准化
-2. 特殊样本季报直拆与覆盖
-3. 半年频整合
-4. 指标计算
+1. 原始 workbook 预处理
+2. A股季度历史预处理与可支撑性检查
+3. 原始数据标准化
+4. 特殊样本季报直拆与覆盖
+5. 半年频整合
+6. 指标计算
 
 整个项目当前围绕三类数据主线组织：
 
@@ -40,16 +42,24 @@
 如果你现在要正式跑一轮，推荐从配置文件开始：
 
 1. 复制并修改 [`configs/project.example.json`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/configs/project.example.json)
-2. 重点填写三类输入路径：
+2. 如果是第一次接入新的原始港股 workbook，先填写 `preprocess.raw_workbook`
+3. 如果要运行 `flow`，再填写 `preprocess_a_share.flow_inputs`
+4. 再填写三类后续输入路径：
    - 流量数据通用拆分输入
    - 存量数据 workbook 输入
    - 特殊代码季报直拆输入
-3. 修改全局输出目录：
+5. 修改全局输出目录：
    - `globals.output_root`
-4. 在仓库根目录运行：
+6. 在仓库根目录运行：
 
 ```bash
 python run_pipeline.py --config configs/project.local.json
+```
+
+如果你只是第一次接新底稿，建议先只跑预处理层：
+
+```bash
+python run_preprocess_raw_workbook.py --config configs/project.local.json --task raw_workbook
 ```
 
 如果你暂时还没有特殊代码季报数据，也可以先只跑目前可用的链路：
@@ -62,14 +72,16 @@ python run_pipeline.py --config configs/project.local.json --sections flow,stock
 
 正常情况下，你每个季度主要只需要改：
 
+1. `preprocess.tasks.raw_workbook.input_raw_workbook`
+   最新原始港股 workbook
 1. `flow.input_quarterly`
    A 股申万二级行业历史季度数据
 2. `flow.input_cumulative`
-   港股个股累计值数据
+   港股个股累计值数据，或 preprocess 输出的 `standard_workbook.xlsx`
 3. `stock.input_stock`
-   港股原始 workbook
+   港股原始 workbook，或 preprocess 输出的 `standard_workbook.xlsx`
 4. `direct_disclosure.input_cumulative`
-   特殊代码单独披露数据
+   特殊代码单独披露数据，或 preprocess 输出的 `direct_disclosure_raw/` 下某个指标文件
 5. `globals.output_root`
    当期输出目录
 
@@ -78,6 +90,65 @@ python run_pipeline.py --config configs/project.local.json --sections flow,stock
 - `derived` 里需要再次读取原始存量 workbook 的任务，会默认继承 `stock.input_stock`
 - `indicators` 里的年度投资指标也会默认继承 `stock.input_stock`
 - 所以如果不跑特殊代码分支，通常只需要改前 3 个输入路径和 1 个输出目录
+
+## 首次接新底稿
+
+当你拿到一份新的原始港股 workbook，但还没有把它整理进现有流程时，建议先只跑预处理层。
+
+预处理层会做这些事情：
+
+1. 将主财务 sheet 统一整理成标准主 workbook
+2. 从 `表` sheet 补齐 `证券 / 一级行业 / 二级行业 / 风格`
+3. 将 `证券代码` 统一改成 `代码`
+4. 将报告期列统一标准化为 `YYYY-MM-DD`
+5. 将 `阿里联想季度数据` 拆成可供后续季报直拆读取的原始输入文件
+
+这一层不会：
+
+- 执行 `flow`
+- 执行 `stock`
+- 执行 `direct_disclosure`
+- 覆盖主流程结果
+- 执行半年频整合或指标计算
+
+对应入口：
+
+- [`run_preprocess_raw_workbook.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/run_preprocess_raw_workbook.py)
+
+主要输出：
+
+- `preprocess/standard_workbook.xlsx`
+- `preprocess/direct_disclosure_raw/*.xlsx`
+
+## A股输入检查
+
+在真正执行 `flow` 之前，建议先对 A 股季度历史 workbook 跑一次单独预处理。
+
+这一层会做两件事：
+
+1. 只筛出当前 `flow` 真正需要的 3 张原料 sheet：
+   - `营业收入`
+   - `归母净利润`
+   - `营业成本`
+2. 按现有 `CYT=1/2/3/4` 的拆分依赖，检查这些 A 股季度历史是否足以支撑当前港股原始累计数据的拆分
+
+如果 A 股范围不足，这一层不会额外生成说明表，而是直接在任务输出中指出：
+
+- 哪些 `CYT` 不能完全拆
+- 卡住的第一个港股原始累计报告期
+- 缺失的 A 股日期
+- 无法拆出的自然年季度范围
+- 下一步可选解决办法
+
+这一步当前默认只关注**后端时间范围**是否足以支撑本轮港股拆分。
+
+- 如果 A 股起始年份晚于港股最早年份，前端历史缺口只作为背景事实记录
+- 不会因为 1999 / 2000 这类历史前段缺口就阻塞当前任务
+- 真正会被当成阻塞问题的是：A 股最新季度历史不足以支撑港股近期报告期拆分
+
+对应入口：
+
+- [`run_preprocess_ashare.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/run_preprocess_ashare.py)
 
 ## 数据结构分层
 
@@ -121,13 +192,16 @@ python run_pipeline.py --config configs/project.local.json --sections flow,stock
 ```mermaid
 flowchart LR
     A["港股财务研究数据处理任务"] --> B{"处理层级"}
-    B --> C["原始数据标准化"]
+    B --> C["原始 workbook 预处理"]
+    B --> C2["原始数据标准化"]
     B --> D["指标计算与分析"]
 
-    C --> E{"数据类型判断"}
+    C --> C1["标准主 workbook<br/>standard_workbook.xlsx"]
+    C --> C3["季报直拆原始目录<br/>direct_disclosure_raw/"]
+    C1 --> E{"数据类型判断"}
     E --> F["流量数据<br/>营业收入 / 归母净利润 / 营业成本"]
     E --> G["存量数据<br/>股东权益(净资产) / 资本开支"]
-    E --> W["季报直拆数据<br/>披露完整季报的公司"]
+    C3 --> W["季报直拆数据<br/>披露完整季报的公司"]
 
     F --> H["输入1<br/>A股申万二级行业历史季度数据"]
     F --> I["输入2<br/>港股个股累计值数据"]
@@ -158,7 +232,7 @@ flowchart LR
     D --> U
 ```
 
-当前仓库里已经工程化完成的是“流量数据处理”主线，并在其上补充了半年聚合、同比、毛利率、销售净利率、ROE 和总资产周转率等指标计算模块；“存量数据处理”分支也已经完成净资产第一版模块化，并纳入了资本开支这类报告期映射型任务；另外还单独新增了“年度投资指标”分支，用于处理资本开支、在建工程及其组合代理值的年度同比分析。现在还额外预留了一条“季报直拆分支”，用于处理披露完整季报、可直接通过累计差分重组自然年季度的公司。需要特别强调的是，这条分支当前不会直接改写通用 `CYT=3` 主流程，而是先独立输出，再通过后处理覆盖层将特殊结果选择性覆盖回主样本。核心文件位于 `stock/stock_quarterly.py`，辅助 notebook 位于 `stock/notebooks/NetAssets.ipynb` 和 `stock/notebooks/Capex.ipynb`。
+当前仓库里已经工程化完成的是“流量数据处理”主线，并在其上补充了半年聚合、同比、毛利率、销售净利率、ROE 和总资产周转率等指标计算模块；“存量数据处理”分支也已经完成净资产第一版模块化，并纳入了资本开支这类报告期映射型任务；另外还单独新增了“年度投资指标”分支，用于处理资本开支、在建工程及其组合代理值的年度同比分析。现在还额外预留了一条“季报直拆分支”，用于处理披露完整季报、可直接通过累计差分重组自然年季度的公司。最新新增的“原始 workbook 预处理层”则负责把新底稿先整理成标准主 workbook 和直拆原始目录，再交给后续各条主线使用。需要特别强调的是，季报直拆分支当前不会直接改写通用 `CYT=3` 主流程，而是先独立输出，再通过后处理覆盖层将特殊结果选择性覆盖回主样本。核心文件位于 `stock/stock_quarterly.py`，辅助 notebook 位于 `stock/notebooks/NetAssets.ipynb` 和 `stock/notebooks/Capex.ipynb`。
 
 存量数据分支的当前输入前提、净资产补全口径和后续优化方向，已经整理在 `stock/README.md` 中。
 

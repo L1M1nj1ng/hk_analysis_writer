@@ -4,11 +4,56 @@
     "_comment": "统一输出根目录。下面所有 *_relative 路径都会自动拼接到这里。",
     "output_root": "../output/current_quarter"
   },
+  "preprocess": {
+    "_comment": "原始 workbook 预处理层：把原始港股 workbook 整理成标准主 workbook 和直拆原始输入目录。第一次接新底稿时建议先跑这一层。",
+    "tasks": {
+      "raw_workbook": {
+        "_comment": "这里填最新原始港股 workbook，例如：副本！港股通更新-快照2.xlsx。该任务不会直接跑 flow/stock/direct_disclosure，只负责整理输入层。",
+        "input_raw_workbook": "/path/to/港股原始总表workbook.xlsx",
+        "_output_standard_workbook_comment": "预处理后供未来 flow / stock 读取的标准主 workbook。",
+        "output_standard_workbook_relative": "preprocess/standard_workbook.xlsx",
+        "_output_direct_disclosure_dir_comment": "预处理后供 future direct_disclosure 读取的季报直拆原始目录。",
+        "output_direct_disclosure_dir_relative": "preprocess/direct_disclosure_raw",
+        "_enabled_sheets_comment": "可选。不填表示按默认主财务 sheet 全量处理；若只想先试一部分，可填原始 sheet 名或标准 sheet 名。",
+        "enabled_sheets": [
+          "收入",
+          "归母净利润",
+          "营业成本",
+          "股东权益(净资产)",
+          "总资产",
+          "资本开支",
+          "在建工程"
+        ],
+        "_direct_metrics_comment": "可选。第一版默认至少拆出 营业收入 / 归母净利润 / 营业成本；若原始季报表还有其他指标，也可以在这里一起列出。",
+        "direct_metrics": [
+          "营业收入",
+          "归母净利润",
+          "营业成本"
+        ]
+      }
+    }
+  },
+  "preprocess_a_share": {
+    "_comment": "A股季度历史预处理层：筛出当前 flow 真正需要的原料 sheet，并检查是否足以支撑当前港股拆分。",
+    "tasks": {
+      "flow_inputs": {
+        "_comment": "这里填A股季度历史 workbook，以及港股标准主 workbook。该任务只输出筛选后的A股 workbook，并在任务结果里直接打印 support check 摘要。",
+        "input_ashare_workbook": "/path/to/A股季度历史workbook.xlsx",
+        "input_hk_standard_workbook": "/path/to/standard_workbook.xlsx",
+        "output_filtered_workbook_relative": "preprocess/a_share_quarterly_filtered.xlsx",
+        "enabled_sheets": [
+          "营业收入",
+          "归母净利润",
+          "营业成本"
+        ]
+      }
+    }
+  },
   "flow": {
-    "_comment": "流量数据通用拆分：这里填 A 股行业历史季度数据和港股累计值数据。",
+    "_comment": "流量数据通用拆分：这里填 A 股行业历史季度数据和港股累计值数据。若已跑 preprocess，可把 input_cumulative 指向标准主 workbook。",
     "_input_quarterly_comment": "这里填 A 股申万二级行业历史季度数据 Excel，例如：季节性计算2025中报.xlsx",
     "input_quarterly": "/path/to/A股行业历史季度数据.xlsx",
-    "_input_cumulative_comment": "这里填港股个股累计值 Excel，例如：！港股通更新2025中报-快照1.xlsx",
+    "_input_cumulative_comment": "这里填港股个股累计值 Excel。若使用预处理层，建议填 preprocess 输出的 standard_workbook.xlsx。",
     "input_cumulative": "/path/to/港股累计值数据.xlsx",
     "_use_timestamp_comment": "true 表示输出文件名自动追加时间戳，false 表示固定文件名输出。",
     "use_timestamp": false,
@@ -31,8 +76,8 @@
     }
   },
   "stock": {
-    "_comment": "存量数据处理：这里通常填包含多个 sheet 的港股原始 workbook。",
-    "_input_stock_comment": "这里填港股原始 workbook，例如：！港股通更新2025中报-快照1.xlsx",
+    "_comment": "存量数据处理：这里通常填包含多个 sheet 的港股 workbook。若已跑 preprocess，建议直接填标准主 workbook。",
+    "_input_stock_comment": "这里填港股 workbook；可以是原始 workbook，也可以是 preprocess 输出的 standard_workbook.xlsx。",
     "input_stock": "/path/to/港股原始workbook.xlsx",
     "use_timestamp": false,
     "tasks": {
@@ -51,8 +96,8 @@
     }
   },
   "direct_disclosure": {
-    "_comment": "特殊代码季报直拆：这里填你单独拉取的、包含一季报/中报/三季报/年报四个披露点的数据。",
-    "_input_cumulative_comment": "这里不是通用累计值文件，而是特殊代码单独拉取的披露数据文件。",
+    "_comment": "特殊代码季报直拆：这里填单独披露的季度累计数据。若已跑 preprocess，可直接指向 preprocess/direct_disclosure_raw 里的按指标输出文件。",
+    "_input_cumulative_comment": "这里不是通用累计值文件，而是特殊代码单独拉取的披露数据文件，或 preprocess 输出的某个指标文件。",
     "input_cumulative": "/path/to/特殊代码单独披露数据.xlsx",
     "_codes_comment": "这里填需要进入季报直拆分支的公司代码，多个代码用逗号分隔。",
     "codes": "9988.HK,0992.HK",
