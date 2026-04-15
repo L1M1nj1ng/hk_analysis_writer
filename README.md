@@ -7,9 +7,10 @@
 1. 原始 workbook 预处理
 2. A股季度历史预处理与可支撑性检查
 3. 原始数据标准化
-4. 特殊样本季报直拆与覆盖
-5. 半年频整合
-6. 指标计算
+4. 单季度缺失识别
+5. 特殊样本季报直拆与覆盖
+6. 半年频整合与直通覆盖
+7. 指标计算
 
 整个项目当前围绕三类数据主线组织：
 
@@ -65,7 +66,7 @@ python run_preprocess_raw_workbook.py --config configs/project.local.json --task
 如果你暂时还没有特殊代码季报数据，也可以先只跑目前可用的链路：
 
 ```bash
-python run_pipeline.py --config configs/project.local.json --sections flow,stock,derived,indicators
+python run_pipeline.py --config configs/project.local.json --sections flow,missing_cases,stock,derived,indicators
 ```
 
 ## 每季度主要修改什么
@@ -89,6 +90,7 @@ python run_pipeline.py --config configs/project.local.json --sections flow,stock
 
 - `derived` 里需要再次读取原始存量 workbook 的任务，会默认继承 `stock.input_stock`
 - `indicators` 里的年度投资指标也会默认继承 `stock.input_stock`
+- `missing_cases` 用于记录 `flow` 中完全没拆出来、且 `CYT=1` 的公司
 - 所以如果不跑特殊代码分支，通常只需要改前 3 个输入路径和 1 个输出目录
 
 ## 首次接新底稿
@@ -184,6 +186,14 @@ python run_pipeline.py --config configs/project.local.json --sections flow,stock
 
 这类数据描述的是“一段时间内发生了多少”，通常输入是累计值，因此需要做季度拆分。
 
+对于流量数据，当前还额外增加了一层“缺失识别”：
+
+- 如果某家公司在单季度结果中季度列整行全空
+- 且 `是否日历年 = 1`
+- 就会被识别为可进入后续半年频直通覆盖的候选公司
+
+这一步不会直接改写单季度结果，但会生成后续 `halfyear_override` 所需的缺失名单。
+
 ### 2. 存量数据
 
 典型指标：
@@ -230,6 +240,7 @@ flowchart LR
     J --> K
     K --> L["按财年类型拆分累计值<br/>是否日历年 = 1 / 2 / 3 / 4"]
     L --> M["输出港股个股单季度结果<br/>Q1 / Q2 / Q3 / Q4"]
+    M --> M2["缺失识别层<br/>记录 CYT=1 且单季度全空的公司"]
 
     G --> N["输入<br/>港股个股时点数据"]
     N --> O["按财年类型映射到标准季度时点<br/>是否日历年 = 1 / 2 / 3 / 4"]
@@ -243,16 +254,24 @@ flowchart LR
     AA --> AB["后处理覆盖层<br/>特殊结果覆盖主流程结果"]
 
     M --> R["半年聚合<br/>H1 / H2"]
+    M2 --> R2["半年频直通覆盖<br/>使用原始 06-30 / 12-31 补空"]
     R --> S["同比计算<br/>YoY"]
     R --> T["指标计算<br/>毛利率 / 销售净利率 / ROE / 总资产周转率 / TTM指标"]
     Q --> U["存量研究指标<br/>净资产 / 资本开支相关扩展"]
     AB -.产出最终修正季度表.-> R
+    R2 --> S
+    R2 --> T
     D --> V["年度投资指标<br/>资本开支 / 在建工程 / 投资代理值"]
     D --> R
     D --> U
 ```
 
-当前仓库里已经工程化完成的是“流量数据处理”主线，并在其上补充了半年聚合、同比、毛利率、销售净利率、ROE 和总资产周转率等指标计算模块；“存量数据处理”分支也已经完成净资产第一版模块化，并纳入了资本开支这类报告期映射型任务；另外还单独新增了“年度投资指标”分支，用于处理资本开支、在建工程及其组合代理值的年度同比分析。现在还额外预留了一条“季报直拆分支”，用于处理披露完整季报、可直接通过累计差分重组自然年季度的公司。最新新增的“原始 workbook 预处理层”则负责把新底稿先整理成标准主 workbook 和直拆原始目录，再交给后续各条主线使用。需要特别强调的是，季报直拆分支当前不会直接改写通用 `CYT=3` 主流程，而是先独立输出，再通过后处理覆盖层将特殊结果选择性覆盖回主样本。核心文件位于 `stock/stock_quarterly.py`，辅助 notebook 位于 `stock/notebooks/NetAssets.ipynb` 和 `stock/notebooks/Capex.ipynb`。
+当前仓库里已经工程化完成的是“流量数据处理”主线，并在其上补充了两个常驻补充层：
+
+- `missing_cases`：在单季度结果阶段记录“完全没拆出来且 `CYT=1`”的公司
+- `halfyear_override`：在半年频阶段直接使用原始 `06-30 / 12-31` 累计值补齐这些公司的 `H1 / H2`
+
+在此基础上，仓库也已经补充了半年聚合、同比、毛利率、销售净利率、ROE 和总资产周转率等指标计算模块；“存量数据处理”分支也已经完成净资产第一版模块化，并纳入了资本开支这类报告期映射型任务；另外还单独新增了“年度投资指标”分支，用于处理资本开支、在建工程及其组合代理值的年度同比分析。现在还额外预留了一条“季报直拆分支”，用于处理披露完整季报、可直接通过累计差分重组自然年季度的公司。最新新增的“原始 workbook 预处理层”则负责把新底稿先整理成标准主 workbook 和直拆原始目录，再交给后续各条主线使用。需要特别强调的是，季报直拆分支当前不会直接改写通用 `CYT=3` 主流程，而是先独立输出，再通过后处理覆盖层将特殊结果选择性覆盖回主样本。核心文件位于 `stock/stock_quarterly.py`，辅助 notebook 位于 `stock/notebooks/NetAssets.ipynb` 和 `stock/notebooks/Capex.ipynb`。
 
 存量数据分支的当前输入前提、净资产补全口径和后续优化方向，已经整理在 `stock/README.md` 中。
 

@@ -8,12 +8,21 @@ OPTIONAL_CUMULATIVE_COLUMNS = ["证券", "一级行业", "风格"]
 SUPPORTED_CALENDAR_TYPES = {1, 2, 3, 4}
 
 
-def _normalize_date_cols(df, start_col_idx):
+def _get_date_column_mapping(columns):
+    mapping = {}
+    for col in columns:
+        col_str = str(col)
+        parsed = pd.to_datetime(col_str, errors="coerce")
+        if pd.notna(parsed):
+            mapping[col] = parsed.strftime("%Y-%m-%d")
+    return mapping
+
+
+def _normalize_date_cols(df, start_col_idx=None):
     df = df.copy()
     df.columns = df.columns.astype(str)
-    date_cols = df.columns[start_col_idx:]
-    new_date_cols = pd.to_datetime(date_cols, errors='coerce').strftime('%Y-%m-%d')
-    column_mapping = dict(zip(date_cols, new_date_cols))
+    candidate_cols = df.columns[start_col_idx:] if start_col_idx is not None else df.columns
+    column_mapping = _get_date_column_mapping(candidate_cols)
     df.rename(columns=column_mapping, inplace=True)
     return df
 
@@ -38,7 +47,7 @@ def _append_unique(target, seen, items):
 
 def _prepare_cumulative_subset(df_cumulative, calendar_type):
     df_subset = df_cumulative[df_cumulative["是否日历年"] == calendar_type].copy()
-    return _normalize_date_cols(df_subset, start_col_idx=3)
+    return _normalize_date_cols(df_subset)
 
 
 def _finalize_weights(weights):
@@ -57,6 +66,49 @@ def _set_weight_pair(weights, output_a, output_b, numerator_a, numerator_b):
     valid_total = total.where(total.notna() & (total != 0), pd.NA)
     weights[output_a] = numerator_a / valid_total
     weights[output_b] = numerator_b / valid_total
+
+
+def _shift_date_label(date_label, years_back=1):
+    try:
+        shifted = pd.to_datetime(date_label) - pd.DateOffset(years=years_back)
+    except (OverflowError, ValueError, pd.errors.OutOfBoundsDatetime):
+        return None
+    return shifted.strftime("%Y-%m-%d")
+
+
+def _resolve_weight_pair_columns(df_quarterly, primary_col_a, primary_col_b):
+    candidate_a = primary_col_a
+    candidate_b = primary_col_b
+    while True:
+        if candidate_a in df_quarterly.columns and candidate_b in df_quarterly.columns:
+            return candidate_a, candidate_b
+
+        next_candidate_a = _shift_date_label(candidate_a, years_back=1)
+        next_candidate_b = _shift_date_label(candidate_b, years_back=1)
+        if next_candidate_a is None or next_candidate_b is None:
+            return None, None
+        if next_candidate_a == candidate_a or next_candidate_b == candidate_b:
+            return None, None
+        if (
+            pd.to_datetime(next_candidate_a) >= pd.to_datetime(candidate_a)
+            or pd.to_datetime(next_candidate_b) >= pd.to_datetime(candidate_b)
+        ):
+            return None, None
+        candidate_a = next_candidate_a
+        candidate_b = next_candidate_b
+
+
+def _set_weight_pair_with_fallback(weights, output_a, output_b, df_quarterly, primary_col_a, primary_col_b):
+    resolved_col_a, resolved_col_b = _resolve_weight_pair_columns(df_quarterly, primary_col_a, primary_col_b)
+    if resolved_col_a is None or resolved_col_b is None:
+        return
+    _set_weight_pair(
+        weights,
+        output_a,
+        output_b,
+        df_quarterly[resolved_col_a],
+        df_quarterly[resolved_col_b],
+    )
 
 
 def _split_from_total(df, total_col, weight_col_a, weight_col_b, output_a, output_b):
@@ -138,7 +190,7 @@ def _load_input_frames(input_quarterly, input_cumulative, sheet_name):
 
 
 def _resolve_year_range(df_cumulative, start_year, end_year):
-    df_cumulative_norm = _normalize_date_cols(df_cumulative, start_col_idx=3)
+    df_cumulative_norm = _normalize_date_cols(df_cumulative)
     h1_years_all = _years_with_suffix(df_cumulative_norm, "-06-30")
     fy_years_all = _years_with_suffix(df_cumulative_norm, "-12-31")
     report_years_all = sorted(h1_years_all | fy_years_all)
@@ -190,7 +242,7 @@ def calculate_quarterly_split(
     )
 
     # === 1) Load quarterly history (用于权重构造) ===
-    df_quarterly = _normalize_date_cols(df_quarterly, start_col_idx=1)
+    df_quarterly = _normalize_date_cols(df_quarterly)
     df_quarterly.set_index("二级行业", inplace=True)
 
     # === 2) Load cumulative data (待拆分) ===
@@ -202,24 +254,24 @@ def calculate_quarterly_split(
     weights_1 = pd.DataFrame()
     for year in years:
         # Q1 + Q2 拆分（from 06-30）
-        if f"{year}-03-31" in df_quarterly.columns and f"{year}-06-30" in df_quarterly.columns:
-            _set_weight_pair(
-                weights_1,
-                f"{year}-06-30-Q1",
-                f"{year}-06-30-Q2",
-                df_quarterly[f"{year}-03-31"],
-                df_quarterly[f"{year}-06-30"],
-            )
+        _set_weight_pair_with_fallback(
+            weights_1,
+            f"{year}-06-30-Q1",
+            f"{year}-06-30-Q2",
+            df_quarterly,
+            f"{year}-03-31",
+            f"{year}-06-30",
+        )
 
         # Q3 + Q4 拆分（from 12-31）
-        if f"{year}-09-30" in df_quarterly.columns and f"{year}-12-31" in df_quarterly.columns:
-            _set_weight_pair(
-                weights_1,
-                f"{year}-12-31-Q3",
-                f"{year}-12-31-Q4",
-                df_quarterly[f"{year}-09-30"],
-                df_quarterly[f"{year}-12-31"],
-            )
+        _set_weight_pair_with_fallback(
+            weights_1,
+            f"{year}-12-31-Q3",
+            f"{year}-12-31-Q4",
+            df_quarterly,
+            f"{year}-09-30",
+            f"{year}-12-31",
+        )
 
     weights_1 = _finalize_weights(weights_1)
     df_cumulative_1 = _merge_weights(df_cumulative_1, weights_1)
@@ -262,23 +314,23 @@ def calculate_quarterly_split(
     # === 4) 是否日历年 = 3 ===
     weights_3 = pd.DataFrame()
     for year in years:
-        if f"{year-1}-06-30" in df_quarterly.columns and f"{year-1}-09-30" in df_quarterly.columns:
-            _set_weight_pair(
-                weights_3,
-                f"{year}-06-30-Q2",
-                f"{year}-06-30-Q3",
-                df_quarterly[f"{year-1}-06-30"],
-                df_quarterly[f"{year-1}-09-30"],
-            )
+        _set_weight_pair_with_fallback(
+            weights_3,
+            f"{year}-06-30-Q2",
+            f"{year}-06-30-Q3",
+            df_quarterly,
+            f"{year-1}-06-30",
+            f"{year-1}-09-30",
+        )
 
-        if f"{year-1}-12-31" in df_quarterly.columns and f"{year}-03-31" in df_quarterly.columns:
-            _set_weight_pair(
-                weights_3,
-                f"{year}-12-31-Q4",
-                f"{year}-12-31-Q1",
-                df_quarterly[f"{year-1}-12-31"],
-                df_quarterly[f"{year}-03-31"],
-            )
+        _set_weight_pair_with_fallback(
+            weights_3,
+            f"{year}-12-31-Q4",
+            f"{year}-12-31-Q1",
+            df_quarterly,
+            f"{year-1}-12-31",
+            f"{year}-03-31",
+        )
 
     weights_3 = _finalize_weights(weights_3)
     df_cumulative_3 = _prepare_cumulative_subset(df_cumulative, calendar_type=3)
@@ -313,23 +365,23 @@ def calculate_quarterly_split(
     # === 5) 是否日历年 = 4 ===
     weights_4 = pd.DataFrame()
     for year in years:
-        if f"{year-1}-12-31" in df_quarterly.columns and f"{year}-03-31" in df_quarterly.columns:
-            _set_weight_pair(
-                weights_4,
-                f"{year}-06-30-Q4",
-                f"{year}-06-30-Q1",
-                df_quarterly[f"{year-1}-12-31"],
-                df_quarterly[f"{year}-03-31"],
-            )
+        _set_weight_pair_with_fallback(
+            weights_4,
+            f"{year}-06-30-Q4",
+            f"{year}-06-30-Q1",
+            df_quarterly,
+            f"{year-1}-12-31",
+            f"{year}-03-31",
+        )
 
-        if f"{year}-06-30" in df_quarterly.columns and f"{year}-09-30" in df_quarterly.columns:
-            _set_weight_pair(
-                weights_4,
-                f"{year}-12-31-Q2",
-                f"{year}-12-31-Q3",
-                df_quarterly[f"{year}-06-30"],
-                df_quarterly[f"{year}-09-30"],
-            )
+        _set_weight_pair_with_fallback(
+            weights_4,
+            f"{year}-12-31-Q2",
+            f"{year}-12-31-Q3",
+            df_quarterly,
+            f"{year}-06-30",
+            f"{year}-09-30",
+        )
 
     weights_4 = _finalize_weights(weights_4)
     df_cumulative_4 = _prepare_cumulative_subset(df_cumulative, calendar_type=4)
@@ -363,23 +415,23 @@ def calculate_quarterly_split(
     # === 6) 是否日历年 = 2 ===
     weights_2 = pd.DataFrame()
     for year in years:
-        if f"{year-1}-09-30" in df_quarterly.columns and f"{year-1}-12-31" in df_quarterly.columns:
-            _set_weight_pair(
-                weights_2,
-                f"{year}-06-30-Q3",
-                f"{year}-06-30-Q4",
-                df_quarterly[f"{year-1}-09-30"],
-                df_quarterly[f"{year-1}-12-31"],
-            )
+        _set_weight_pair_with_fallback(
+            weights_2,
+            f"{year}-06-30-Q3",
+            f"{year}-06-30-Q4",
+            df_quarterly,
+            f"{year-1}-09-30",
+            f"{year-1}-12-31",
+        )
 
-        if f"{year}-03-31" in df_quarterly.columns and f"{year}-06-30" in df_quarterly.columns:
-            _set_weight_pair(
-                weights_2,
-                f"{year}-12-31-Q1",
-                f"{year}-12-31-Q2",
-                df_quarterly[f"{year}-03-31"],
-                df_quarterly[f"{year}-06-30"],
-            )
+        _set_weight_pair_with_fallback(
+            weights_2,
+            f"{year}-12-31-Q1",
+            f"{year}-12-31-Q2",
+            df_quarterly,
+            f"{year}-03-31",
+            f"{year}-06-30",
+        )
 
     weights_2 = _finalize_weights(weights_2)
     df_cumulative_2 = _prepare_cumulative_subset(df_cumulative, calendar_type=2)
