@@ -93,6 +93,29 @@ python run_pipeline.py --config configs/project.local.json --sections flow,missi
 - `missing_cases` 用于记录 `flow` 中完全没拆出来、且 `CYT=1` 的公司
 - 所以如果不跑特殊代码分支，通常只需要改前 3 个输入路径和 1 个输出目录
 
+## 双通道输出命名
+
+当同一轮任务需要并行保留两套 fallback 结果时，建议在最终输出文件名上直接区分通道，而不是只依赖目录名。
+
+当前推荐命名为：
+
+- `港股个股_参考上一季度.xlsx`
+- `指标结果汇总_参考上一季度.xlsx`
+- `港股个股_均分.xlsx`
+- `指标结果汇总_均分.xlsx`
+
+这样做的好处是：
+
+- 文件被单独拷出目录后，仍然能看出通道来源
+- 发给别人时不容易混淆
+- 后续对比时更容易定位是哪一套 fallback 规则
+
+仓库里已经补了一个轻量后处理入口：
+
+- [`run_finalize_outputs.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/run_finalize_outputs.py)
+
+它可以基于已有的 `港股个股.xlsx` 和 `指标结果汇总.xlsx`，直接生成带通道标签的副本。
+
 ## 首次接新底稿
 
 当你拿到一份新的原始港股 workbook，但还没有把它整理进现有流程时，建议先只跑预处理层。
@@ -194,6 +217,20 @@ python run_pipeline.py --config configs/project.local.json --sections flow,missi
 
 这一步不会直接改写单季度结果，但会生成后续 `halfyear_override` 所需的缺失名单。
 
+另外，流量主线当前还增加了一条“占位 0 保护”：
+
+- 如果某个港股累计报告期列只是人工预拉出的未来时点
+- 且它在当前 `CYT` 子样本里整列都是 `0` 占位
+- 那么这列不会被当成有效累计值参与拆分
+
+同样的保护也应用到：
+
+- A 股行业权重列可用性判断
+- 后端 fallback 触发判断
+- 输出季度列生成
+
+这条规则主要用于避免类似 `2026-12-31` 全局占位，或 `CYT=1` 下 `2026-06-30` 全 0 占位，被误拆成错误季度值。
+
 ### 2. 存量数据
 
 典型指标：
@@ -216,6 +253,8 @@ python run_pipeline.py --config configs/project.local.json --sections flow,missi
 这类任务不应继续依赖 A 股行业权重，而应优先使用公司自身披露数据做“直接重组”。
 
 这三类任务的输入性质、计算逻辑和输出解释都不同，所以后续代码结构也应分开管理。
+
+还需要强调一点：由于 A 股与港股样本池每轮都会受上市、退市和行业映射变化影响，历史版本与当前版本在重合年份的差异，不能简单等同于程序错误。重合时点对比更适合用来发现明显 bug 或口径漂移，而不是要求逐格高度一致。
 
 ## 当前流程概览
 
@@ -270,6 +309,11 @@ flowchart LR
 
 - `missing_cases`：在单季度结果阶段记录“完全没拆出来且 `CYT=1`”的公司
 - `halfyear_override`：在半年频阶段直接使用原始 `06-30 / 12-31` 累计值补齐这些公司的 `H1 / H2`
+
+这里还有两条和最近 debug 直接相关的常驻规则：
+
+- `direct_disclosure` 只把“非空且非 0”的披露点当成有效季报节点，形式上存在但全 0 占位的 `03-31 / 09-30` 不会被纳入直拆
+- `halfyear_override` 不会把原始 `06-30 / 12-31` 的 0 占位重新补回半年频
 
 在此基础上，仓库也已经补充了半年聚合、同比、毛利率、销售净利率、ROE 和总资产周转率等指标计算模块；“存量数据处理”分支也已经完成净资产第一版模块化，并纳入了资本开支这类报告期映射型任务；另外还单独新增了“年度投资指标”分支，用于处理资本开支、在建工程及其组合代理值的年度同比分析。现在还额外预留了一条“季报直拆分支”，用于处理披露完整季报、可直接通过累计差分重组自然年季度的公司。最新新增的“原始 workbook 预处理层”则负责把新底稿先整理成标准主 workbook 和直拆原始目录，再交给后续各条主线使用。需要特别强调的是，季报直拆分支当前不会直接改写通用 `CYT=3` 主流程，而是先独立输出，再通过后处理覆盖层将特殊结果选择性覆盖回主样本。核心文件位于 `stock/stock_quarterly.py`，辅助 notebook 位于 `stock/notebooks/NetAssets.ipynb` 和 `stock/notebooks/Capex.ipynb`。
 
@@ -447,6 +491,8 @@ flowchart LR
 - [`run_direct_override.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/run_direct_override.py)
 - [`run_derived.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/run_derived.py)
 - [`run_indicators.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/run_indicators.py)
+- [`run_indicator_packaging.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/run_indicator_packaging.py)
+- [`run_finalize_outputs.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/run_finalize_outputs.py)
 
 推荐后续每个季度都优先使用统一 JSON 配置：
 

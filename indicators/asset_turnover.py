@@ -12,6 +12,11 @@ HALFYEAR_PATTERN = re.compile(r"^(\d{4})H([12])$")
 DEFAULT_INFO_COLUMNS = ["代码", "证券", "二级行业", "一级行业", "风格", "是否日历年"]
 
 
+def _has_nonzero_effective_values(series: pd.Series, tolerance: float = 1e-8) -> bool:
+    numeric = pd.to_numeric(series, errors="coerce")
+    return bool(((numeric.notna()) & (numeric.abs() > tolerance)).any())
+
+
 def _sort_halfyear_columns(columns: list[str]) -> list[str]:
     parsed = []
     for col in columns:
@@ -95,7 +100,11 @@ def build_asset_halfyear_from_frame(
         df_halfyear[h1_col] = df_standardized[col_0630] if col_0630 in df_standardized.columns else pd.NA
         df_halfyear[h2_col] = df_standardized[col_1231] if col_1231 in df_standardized.columns else pd.NA
 
-    return df_halfyear
+    keep_cols = list(resolved_info_cols)
+    for col in _resolve_halfyear_columns(df_halfyear):
+        if _has_nonzero_effective_values(df_halfyear[col]):
+            keep_cols.append(col)
+    return df_halfyear[keep_cols].copy()
 
 
 def build_asset_halfyear(

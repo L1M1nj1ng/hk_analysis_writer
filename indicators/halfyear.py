@@ -7,6 +7,22 @@ import pandas as pd
 
 
 DEFAULT_INFO_COLUMNS = ["代码", "证券", "二级行业", "一级行业", "风格", "是否日历年"]
+HALFYEAR_PATTERN = re.compile(r"^\d{4}H[12]$")
+
+
+def _has_nonzero_effective_values(series: pd.Series, tolerance: float = 1e-8) -> bool:
+    numeric = pd.to_numeric(series, errors="coerce")
+    return bool(((numeric.notna()) & (numeric.abs() > tolerance)).any())
+
+
+def _trim_empty_halfyear_columns(df_halfyear: pd.DataFrame, info_cols: list[str]) -> pd.DataFrame:
+    ordered_cols = list(info_cols)
+    for col in df_halfyear.columns:
+        if col in info_cols:
+            continue
+        if isinstance(col, str) and HALFYEAR_PATTERN.fullmatch(col) and _has_nonzero_effective_values(df_halfyear[col]):
+            ordered_cols.append(col)
+    return df_halfyear[ordered_cols].copy()
 
 
 def _resolve_info_columns(df: pd.DataFrame, info_cols: list[str] | None = None) -> list[str]:
@@ -58,7 +74,7 @@ def calculate_flow_halfyear_from_frame(
         else:
             df_halfyear[h2] = pd.NA
 
-    return df_halfyear
+    return _trim_empty_halfyear_columns(df_halfyear, resolved_info_cols)
 
 
 def calculate_flow_halfyear(
@@ -92,7 +108,7 @@ def calculate_stock_halfyear_from_quarterly_frame(
         df_halfyear[h1] = df_quarterly[q2] if q2 in df_quarterly.columns else pd.NA
         df_halfyear[h2] = df_quarterly[q4] if q4 in df_quarterly.columns else pd.NA
 
-    return df_halfyear
+    return _trim_empty_halfyear_columns(df_halfyear, resolved_info_cols)
 
 
 def calculate_stock_halfyear_from_quarterly(

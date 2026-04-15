@@ -4,6 +4,9 @@ from config_loader import ensure_parent_dir, load_project_config, resolve_task_c
 from quarterly_split import calculate_quarterly_split, write_quarterly_split_output
 
 
+SUPPORTED_FALLBACK_MODES = ("previous_year_ratio", "equal_split")
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         description="将港股个股累计值按A股申万二级行业权重拆分为单季度数据。"
@@ -47,6 +50,12 @@ def build_parser():
         action="store_true",
         help="输出文件名不附加时间戳",
     )
+    parser.add_argument(
+        "--fallback-mode",
+        choices=SUPPORTED_FALLBACK_MODES,
+        default=None,
+        help="A股后端权重不足时的处理方式：previous_year_ratio 或 equal_split",
+    )
     return parser
 
 
@@ -70,6 +79,7 @@ def _load_task_options(args) -> tuple[str | None, dict]:
         "output_path": args.output_path,
         "start_year": args.start_year,
         "end_year": args.end_year,
+        "fallback_mode": args.fallback_mode,
     }
     for key, value in cli_values.items():
         if value is not None:
@@ -79,6 +89,8 @@ def _load_task_options(args) -> tuple[str | None, dict]:
         options["use_timestamp"] = False
     if "use_timestamp" not in options:
         options["use_timestamp"] = True
+    if "fallback_mode" not in options or options["fallback_mode"] in (None, ""):
+        options["fallback_mode"] = "previous_year_ratio"
 
     return task_name, options
 
@@ -93,6 +105,7 @@ def run_flow_task(options: dict, task_name: str | None = None) -> tuple[object, 
         sheet_name=options["sheet_name"],
         start_year=options.get("start_year"),
         end_year=options.get("end_year"),
+        fallback_mode=options.get("fallback_mode", "previous_year_ratio"),
     )
 
     final_output_path = write_quarterly_split_output(
@@ -103,6 +116,7 @@ def run_flow_task(options: dict, task_name: str | None = None) -> tuple[object, 
 
     print(f"Done: {task_name or options['sheet_name']}")
     print(f"Rows: {len(df_final_all)}")
+    print(f"Fallback mode: {options.get('fallback_mode', 'previous_year_ratio')}")
     print(f"Output: {final_output_path}")
     return df_final_all, final_output_path
 

@@ -13,6 +13,15 @@ DEFAULT_SUPPORTED_CYT = (3,)
 VALIDATION_TOLERANCE = 1e-8
 
 
+def _is_effective_value(value: object, tolerance: float = VALIDATION_TOLERANCE) -> bool:
+    if pd.isna(value):
+        return False
+    try:
+        return abs(float(value)) > tolerance
+    except (TypeError, ValueError):
+        return False
+
+
 def _normalize_report_date_columns(df: pd.DataFrame) -> pd.DataFrame:
     rename_map: dict[str, str] = {}
     for col in df.columns:
@@ -94,7 +103,10 @@ def identify_direct_disclosure_candidates_from_frame(
                     f"{year}-09-30",
                     f"{year}-12-31",
                 ]
-                if all(col in df_standardized.columns and pd.notna(row.get(col)) for col in required_cols):
+                if all(
+                    col in df_standardized.columns and _is_effective_value(row.get(col))
+                    for col in required_cols
+                ):
                     available_years.append(year)
 
         summary_row = {col: row.get(col) for col in resolved_info_cols}
@@ -160,7 +172,7 @@ def _rebuild_cyt3_year(row: pd.Series, report_year: int) -> tuple[dict[str, obje
     q3_report = row.get(f"{report_year}-09-30")
     fy_report = row.get(f"{report_year}-12-31")
 
-    if any(pd.isna(value) for value in [q1_report, h1_report, q3_report, fy_report]):
+    if not all(_is_effective_value(value) for value in [q1_report, h1_report, q3_report, fy_report]):
         return None
 
     base_year = report_year - 1

@@ -10,6 +10,15 @@ HALFYEAR_PATTERN = re.compile(r"^\d{4}H[12]$")
 DEFAULT_INFO_COLUMNS = ["代码", "证券", "一级行业", "二级行业", "风格", "是否日历年"]
 
 
+def _is_effective_value(value: object, tolerance: float = 1e-8) -> bool:
+    if pd.isna(value):
+        return False
+    try:
+        return abs(float(value)) > tolerance
+    except (TypeError, ValueError):
+        return False
+
+
 def _resolve_info_columns(df: pd.DataFrame) -> list[str]:
     return [col for col in DEFAULT_INFO_COLUMNS if col in df.columns]
 
@@ -86,9 +95,11 @@ def calculate_halfyear_override_from_frame(
                 src_h1 = f"{year}-06-30"
                 src_h2 = f"{year}-12-31"
                 if h1 in halfyear_indexed.columns:
-                    new_row[h1] = standard_row.get(src_h1, pd.NA)
+                    source_value = standard_row.get(src_h1, pd.NA)
+                    new_row[h1] = source_value if _is_effective_value(source_value) else pd.NA
                 if h2 in halfyear_indexed.columns:
-                    new_row[h2] = standard_row.get(src_h2, pd.NA)
+                    source_value = standard_row.get(src_h2, pd.NA)
+                    new_row[h2] = source_value if _is_effective_value(source_value) else pd.NA
             halfyear_indexed.loc[code] = pd.Series(new_row)
             for year in years:
                 for half, src in ((f"{year}H1", f"{year}-06-30"), (f"{year}H2", f"{year}-12-31")):
@@ -130,7 +141,7 @@ def calculate_halfyear_override_from_frame(
                         }
                     )
                     continue
-                if pd.isna(new_value):
+                if not _is_effective_value(new_value):
                     audit_rows.append(
                         {
                             "代码": code,
@@ -139,7 +150,7 @@ def calculate_halfyear_override_from_frame(
                             "source_col": source_col,
                             "old_value": old_value,
                             "new_value": new_value,
-                            "action": "skip_missing_source",
+                            "action": "skip_missing_or_placeholder_source",
                         }
                     )
                     continue

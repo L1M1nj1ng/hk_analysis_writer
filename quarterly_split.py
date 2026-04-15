@@ -6,6 +6,7 @@ REQUIRED_QUARTERLY_COLUMNS = ["二级行业"]
 REQUIRED_CUMULATIVE_COLUMNS = ["代码", "二级行业", "是否日历年"]
 OPTIONAL_CUMULATIVE_COLUMNS = ["证券", "一级行业", "风格"]
 SUPPORTED_CALENDAR_TYPES = {1, 2, 3, 4}
+SUPPORTED_FALLBACK_MODES = {"previous_year_ratio", "equal_split"}
 
 
 def _get_date_column_mapping(columns):
@@ -36,6 +37,15 @@ def _years_with_suffix(df, suffix):
             except ValueError:
                 continue
     return years
+
+
+def _series_has_nonzero_effective_values(series):
+    numeric = pd.to_numeric(series, errors="coerce")
+    return bool((numeric.notna() & (numeric != 0)).any())
+
+
+def _column_has_nonzero_effective_values(df, column_name):
+    return column_name in df.columns and _series_has_nonzero_effective_values(df[column_name])
 
 
 def _append_unique(target, seen, items):
@@ -76,11 +86,34 @@ def _shift_date_label(date_label, years_back=1):
     return shifted.strftime("%Y-%m-%d")
 
 
-def _resolve_weight_pair_columns(df_quarterly, primary_col_a, primary_col_b):
+def _get_available_quarterly_dates(df_quarterly):
+    dates = []
+    for col in df_quarterly.columns:
+        parsed = pd.to_datetime(str(col), errors="coerce")
+        if pd.notna(parsed) and _column_has_nonzero_effective_values(df_quarterly, col):
+            dates.append(parsed)
+    return sorted(dates)
+
+
+def _is_backend_gap(primary_col_a, primary_col_b, available_dates):
+    if not available_dates:
+        return False
+    max_available = available_dates[-1]
+    parsed_a = pd.to_datetime(primary_col_a, errors="coerce")
+    parsed_b = pd.to_datetime(primary_col_b, errors="coerce")
+    if pd.isna(parsed_a) or pd.isna(parsed_b):
+        return False
+    return parsed_a > max_available or parsed_b > max_available
+
+
+def _resolve_previous_year_pair_columns(df_quarterly, primary_col_a, primary_col_b):
     candidate_a = primary_col_a
     candidate_b = primary_col_b
     while True:
-        if candidate_a in df_quarterly.columns and candidate_b in df_quarterly.columns:
+        if (
+            _column_has_nonzero_effective_values(df_quarterly, candidate_a)
+            and _column_has_nonzero_effective_values(df_quarterly, candidate_b)
+        ):
             return candidate_a, candidate_b
 
         next_candidate_a = _shift_date_label(candidate_a, years_back=1)
@@ -98,8 +131,46 @@ def _resolve_weight_pair_columns(df_quarterly, primary_col_a, primary_col_b):
         candidate_b = next_candidate_b
 
 
-def _set_weight_pair_with_fallback(weights, output_a, output_b, df_quarterly, primary_col_a, primary_col_b):
-    resolved_col_a, resolved_col_b = _resolve_weight_pair_columns(df_quarterly, primary_col_a, primary_col_b)
+def _set_equal_weight_pair(weights, output_a, output_b):
+    weights[output_a] = 0.5
+    weights[output_b] = 0.5
+
+
+def _set_weight_pair_with_fallback(
+    weights,
+    output_a,
+    output_b,
+    df_quarterly,
+    primary_col_a,
+    primary_col_b,
+    fallback_mode,
+):
+    if (
+        _column_has_nonzero_effective_values(df_quarterly, primary_col_a)
+        and _column_has_nonzero_effective_values(df_quarterly, primary_col_b)
+    ):
+        _set_weight_pair(
+            weights,
+            output_a,
+            output_b,
+            df_quarterly[primary_col_a],
+            df_quarterly[primary_col_b],
+        )
+        return
+
+    available_dates = _get_available_quarterly_dates(df_quarterly)
+    if not _is_backend_gap(primary_col_a, primary_col_b, available_dates):
+        return
+
+    if fallback_mode == "equal_split":
+        _set_equal_weight_pair(weights, output_a, output_b)
+        return
+
+    resolved_col_a, resolved_col_b = _resolve_previous_year_pair_columns(
+        df_quarterly,
+        primary_col_a,
+        primary_col_b,
+    )
     if resolved_col_a is None or resolved_col_b is None:
         return
     _set_weight_pair(
@@ -112,7 +183,11 @@ def _set_weight_pair_with_fallback(weights, output_a, output_b, df_quarterly, pr
 
 
 def _split_from_total(df, total_col, weight_col_a, weight_col_b, output_a, output_b):
-    if total_col in df.columns and weight_col_a in df.columns and weight_col_b in df.columns:
+    if (
+        _column_has_nonzero_effective_values(df, total_col)
+        and weight_col_a in df.columns
+        and weight_col_b in df.columns
+    ):
         df[output_a] = df[total_col] * df[weight_col_a]
         df[output_b] = df[total_col] * df[weight_col_b]
     else:
@@ -122,10 +197,10 @@ def _split_from_total(df, total_col, weight_col_a, weight_col_b, output_a, outpu
 
 def _split_from_diff(df, full_col, base_col, weight_col_a, weight_col_b, output_a, output_b):
     if (
-        full_col in df.columns and
-        base_col in df.columns and
-        weight_col_a in df.columns and
-        weight_col_b in df.columns
+        _column_has_nonzero_effective_values(df, full_col)
+        and _column_has_nonzero_effective_values(df, base_col)
+        and weight_col_a in df.columns
+        and weight_col_b in df.columns
     ):
         diff = df[full_col] - df[base_col]
         df[output_a] = diff * df[weight_col_a]
@@ -136,8 +211,14 @@ def _split_from_diff(df, full_col, base_col, weight_col_a, weight_col_b, output_
 
 
 def _build_output_columns(df_cumulative_subset, h1_quarters_fn, fy_quarters_fn):
-    h1_years = _years_with_suffix(df_cumulative_subset, "-06-30")
-    fy_years = _years_with_suffix(df_cumulative_subset, "-12-31")
+    h1_years = {
+        year for year in _years_with_suffix(df_cumulative_subset, "-06-30")
+        if _column_has_nonzero_effective_values(df_cumulative_subset, f"{year}-06-30")
+    }
+    fy_years = {
+        year for year in _years_with_suffix(df_cumulative_subset, "-12-31")
+        if _column_has_nonzero_effective_values(df_cumulative_subset, f"{year}-12-31")
+    }
     report_years = sorted(h1_years | fy_years)
 
     info_cols = ["代码"] + [col for col in OPTIONAL_CUMULATIVE_COLUMNS if col in df_cumulative_subset.columns] + ["二级行业", "是否日历年"]
@@ -230,6 +311,7 @@ def calculate_quarterly_split(
     sheet_name,
     start_year=None,
     end_year=None,
+    fallback_mode="previous_year_ratio",
 ):
     """
     Calculate quarterly split results and return the final DataFrame.
@@ -240,6 +322,9 @@ def calculate_quarterly_split(
         input_cumulative=input_cumulative,
         sheet_name=sheet_name,
     )
+    if fallback_mode not in SUPPORTED_FALLBACK_MODES:
+        supported = ", ".join(sorted(SUPPORTED_FALLBACK_MODES))
+        raise ValueError(f"不支持的 fallback_mode: {fallback_mode}，可选值为: {supported}")
 
     # === 1) Load quarterly history (用于权重构造) ===
     df_quarterly = _normalize_date_cols(df_quarterly)
@@ -261,6 +346,7 @@ def calculate_quarterly_split(
             df_quarterly,
             f"{year}-03-31",
             f"{year}-06-30",
+            fallback_mode,
         )
 
         # Q3 + Q4 拆分（from 12-31）
@@ -271,6 +357,7 @@ def calculate_quarterly_split(
             df_quarterly,
             f"{year}-09-30",
             f"{year}-12-31",
+            fallback_mode,
         )
 
     weights_1 = _finalize_weights(weights_1)
@@ -321,6 +408,7 @@ def calculate_quarterly_split(
             df_quarterly,
             f"{year-1}-06-30",
             f"{year-1}-09-30",
+            fallback_mode,
         )
 
         _set_weight_pair_with_fallback(
@@ -330,6 +418,7 @@ def calculate_quarterly_split(
             df_quarterly,
             f"{year-1}-12-31",
             f"{year}-03-31",
+            fallback_mode,
         )
 
     weights_3 = _finalize_weights(weights_3)
@@ -372,6 +461,7 @@ def calculate_quarterly_split(
             df_quarterly,
             f"{year-1}-12-31",
             f"{year}-03-31",
+            fallback_mode,
         )
 
         _set_weight_pair_with_fallback(
@@ -381,6 +471,7 @@ def calculate_quarterly_split(
             df_quarterly,
             f"{year}-06-30",
             f"{year}-09-30",
+            fallback_mode,
         )
 
     weights_4 = _finalize_weights(weights_4)
@@ -422,6 +513,7 @@ def calculate_quarterly_split(
             df_quarterly,
             f"{year-1}-09-30",
             f"{year-1}-12-31",
+            fallback_mode,
         )
 
         _set_weight_pair_with_fallback(
@@ -431,6 +523,7 @@ def calculate_quarterly_split(
             df_quarterly,
             f"{year}-03-31",
             f"{year}-06-30",
+            fallback_mode,
         )
 
     weights_2 = _finalize_weights(weights_2)
@@ -475,6 +568,7 @@ def run_quarterly_split(
     start_year=None,
     end_year=None,
     use_timestamp=True,
+    fallback_mode="previous_year_ratio",
 ):
     """
     Split cumulative data into quarterly values based on historical quarterly weights.
@@ -486,6 +580,7 @@ def run_quarterly_split(
         sheet_name=sheet_name,
         start_year=start_year,
         end_year=end_year,
+        fallback_mode=fallback_mode,
     )
 
     if output_path:
