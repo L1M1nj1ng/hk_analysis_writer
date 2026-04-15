@@ -154,10 +154,9 @@ def _build_empty_quarterly_frame(
     info_cols: list[str],
     quarter_columns: list[str],
 ) -> pd.DataFrame:
-    df_quarterly = df_cumulative[info_cols].copy()
-    for col in quarter_columns:
-        df_quarterly[col] = pd.NA
-    return df_quarterly
+    df_info = df_cumulative[info_cols].copy()
+    df_quarters = pd.DataFrame(index=df_cumulative.index, columns=quarter_columns)
+    return pd.concat([df_info, df_quarters], axis=1)
 
 
 def _safe_equal(left: object, right: object, tolerance: float = VALIDATION_TOLERANCE) -> object:

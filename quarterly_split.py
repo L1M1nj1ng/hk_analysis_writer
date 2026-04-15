@@ -5,6 +5,7 @@ from datetime import datetime
 REQUIRED_QUARTERLY_COLUMNS = ["二级行业"]
 REQUIRED_CUMULATIVE_COLUMNS = ["代码", "二级行业", "是否日历年"]
 OPTIONAL_CUMULATIVE_COLUMNS = ["证券", "一级行业", "风格"]
+FINAL_INFO_COLUMNS = ["代码", "证券", "一级行业", "二级行业", "风格", "是否日历年"]
 SUPPORTED_CALENDAR_TYPES = {1, 2, 3, 4}
 SUPPORTED_FALLBACK_MODES = {"previous_year_ratio", "equal_split"}
 
@@ -62,9 +63,8 @@ def _prepare_cumulative_subset(df_cumulative, calendar_type):
 
 def _finalize_weights(weights):
     if weights.index.name != "二级行业":
-        weights.index.name = "二级行业"
-    weights.reset_index(inplace=True)
-    return weights
+        weights = weights.rename_axis("二级行业")
+    return weights.reset_index()
 
 
 def _merge_weights(df_cumulative_subset, weights):
@@ -134,6 +134,46 @@ def _resolve_previous_year_pair_columns(df_quarterly, primary_col_a, primary_col
 def _set_equal_weight_pair(weights, output_a, output_b):
     weights[output_a] = 0.5
     weights[output_b] = 0.5
+
+
+def _na_series(index):
+    return pd.Series(pd.NA, index=index)
+
+
+def _build_weight_pair_series(
+    df_quarterly,
+    primary_col_a,
+    primary_col_b,
+    fallback_mode,
+):
+    def _normalize_pair(series_a, series_b):
+        total = series_a + series_b
+        valid_total = total.where(total.notna() & (total != 0), pd.NA)
+        return series_a / valid_total, series_b / valid_total
+
+    if (
+        _column_has_nonzero_effective_values(df_quarterly, primary_col_a)
+        and _column_has_nonzero_effective_values(df_quarterly, primary_col_b)
+    ):
+        return _normalize_pair(df_quarterly[primary_col_a], df_quarterly[primary_col_b])
+
+    available_dates = _get_available_quarterly_dates(df_quarterly)
+    if not _is_backend_gap(primary_col_a, primary_col_b, available_dates):
+        return _na_series(df_quarterly.index), _na_series(df_quarterly.index)
+
+    if fallback_mode == "equal_split":
+        half = pd.Series(0.5, index=df_quarterly.index)
+        return half, half.copy()
+
+    resolved_col_a, resolved_col_b = _resolve_previous_year_pair_columns(
+        df_quarterly,
+        primary_col_a,
+        primary_col_b,
+    )
+    if resolved_col_a is None or resolved_col_b is None:
+        return _na_series(df_quarterly.index), _na_series(df_quarterly.index)
+
+    return _normalize_pair(df_quarterly[resolved_col_a], df_quarterly[resolved_col_b])
 
 
 def _set_weight_pair_with_fallback(
@@ -210,6 +250,28 @@ def _split_from_diff(df, full_col, base_col, weight_col_a, weight_col_b, output_
         df[output_b] = pd.NA
 
 
+def _build_split_from_total_series(df, total_col, weight_col_a, weight_col_b):
+    if (
+        _column_has_nonzero_effective_values(df, total_col)
+        and weight_col_a in df.columns
+        and weight_col_b in df.columns
+    ):
+        return df[total_col] * df[weight_col_a], df[total_col] * df[weight_col_b]
+    return _na_series(df.index), _na_series(df.index)
+
+
+def _build_split_from_diff_series(df, full_col, base_col, weight_col_a, weight_col_b):
+    if (
+        _column_has_nonzero_effective_values(df, full_col)
+        and _column_has_nonzero_effective_values(df, base_col)
+        and weight_col_a in df.columns
+        and weight_col_b in df.columns
+    ):
+        diff = df[full_col] - df[base_col]
+        return diff * df[weight_col_a], diff * df[weight_col_b]
+    return _na_series(df.index), _na_series(df.index)
+
+
 def _build_output_columns(df_cumulative_subset, h1_quarters_fn, fy_quarters_fn):
     h1_years = {
         year for year in _years_with_suffix(df_cumulative_subset, "-06-30")
@@ -238,6 +300,17 @@ def _validate_required_columns(df, required_columns, dataset_name):
     if missing:
         missing_str = ", ".join(missing)
         raise ValueError(f"{dataset_name} 缺少必需列: {missing_str}")
+
+
+def _prepare_final_frame_for_concat(df):
+    keep_cols = []
+    for col in df.columns:
+        if col in FINAL_INFO_COLUMNS:
+            keep_cols.append(col)
+            continue
+        if not df[col].isna().all():
+            keep_cols.append(col)
+    return df[keep_cols].copy()
 
 
 def _validate_calendar_types(df):
@@ -336,33 +409,33 @@ def calculate_quarterly_split(
     # === 3) 是否日历年 = 1 ===
     df_cumulative_1 = _prepare_cumulative_subset(df_cumulative, calendar_type=1)
 
-    weights_1 = pd.DataFrame()
+    weights_1_data = {}
     for year in years:
         # Q1 + Q2 拆分（from 06-30）
-        _set_weight_pair_with_fallback(
-            weights_1,
-            f"{year}-06-30-Q1",
-            f"{year}-06-30-Q2",
+        q1_weights, q2_weights = _build_weight_pair_series(
             df_quarterly,
-            f"{year}-03-31",
-            f"{year}-06-30",
-            fallback_mode,
+            primary_col_a=f"{year}-03-31",
+            primary_col_b=f"{year}-06-30",
+            fallback_mode=fallback_mode,
         )
+        weights_1_data[f"{year}-06-30-Q1"] = q1_weights
+        weights_1_data[f"{year}-06-30-Q2"] = q2_weights
 
         # Q3 + Q4 拆分（from 12-31）
-        _set_weight_pair_with_fallback(
-            weights_1,
-            f"{year}-12-31-Q3",
-            f"{year}-12-31-Q4",
+        q3_weights, q4_weights = _build_weight_pair_series(
             df_quarterly,
-            f"{year}-09-30",
-            f"{year}-12-31",
-            fallback_mode,
+            primary_col_a=f"{year}-09-30",
+            primary_col_b=f"{year}-12-31",
+            fallback_mode=fallback_mode,
         )
+        weights_1_data[f"{year}-12-31-Q3"] = q3_weights
+        weights_1_data[f"{year}-12-31-Q4"] = q4_weights
 
+    weights_1 = pd.DataFrame(weights_1_data, index=df_quarterly.index)
     weights_1 = _finalize_weights(weights_1)
     df_cumulative_1 = _merge_weights(df_cumulative_1, weights_1)
 
+    split_1_data = {}
     for year in years:
         q1_name = f"{year}Q1"
         q2_name = f"{year}Q2"
@@ -370,24 +443,26 @@ def calculate_quarterly_split(
         q4_name = f"{year}Q4"
 
         # 拆半年报
-        _split_from_total(
+        split_1_data[q1_name], split_1_data[q2_name] = _build_split_from_total_series(
             df_cumulative_1,
             f"{year}-06-30",
             f"{year}-06-30-Q1",
             f"{year}-06-30-Q2",
-            q1_name,
-            q2_name,
         )
 
         # 拆年报（年报与半年报差值拆出 Q3/Q4）
-        _split_from_diff(
+        split_1_data[q3_name], split_1_data[q4_name] = _build_split_from_diff_series(
             df_cumulative_1,
             f"{year}-12-31",
             f"{year}-06-30",
             f"{year}-12-31-Q3",
             f"{year}-12-31-Q4",
-            q3_name,
-            q4_name,
+        )
+
+    if split_1_data:
+        df_cumulative_1 = pd.concat(
+            [df_cumulative_1, pd.DataFrame(split_1_data, index=df_cumulative_1.index)],
+            axis=1,
         )
 
     # === 3.1) 输出列（按可用累计列动态截断） ===
@@ -399,32 +474,32 @@ def calculate_quarterly_split(
     df_final1 = df_cumulative_1[cols_to_display_1]
 
     # === 4) 是否日历年 = 3 ===
-    weights_3 = pd.DataFrame()
+    weights_3_data = {}
     for year in years:
-        _set_weight_pair_with_fallback(
-            weights_3,
-            f"{year}-06-30-Q2",
-            f"{year}-06-30-Q3",
+        q2_weights, q3_weights = _build_weight_pair_series(
             df_quarterly,
-            f"{year-1}-06-30",
-            f"{year-1}-09-30",
-            fallback_mode,
+            primary_col_a=f"{year-1}-06-30",
+            primary_col_b=f"{year-1}-09-30",
+            fallback_mode=fallback_mode,
         )
+        weights_3_data[f"{year}-06-30-Q2"] = q2_weights
+        weights_3_data[f"{year}-06-30-Q3"] = q3_weights
 
-        _set_weight_pair_with_fallback(
-            weights_3,
-            f"{year}-12-31-Q4",
-            f"{year}-12-31-Q1",
+        q4_weights, q1_weights = _build_weight_pair_series(
             df_quarterly,
-            f"{year-1}-12-31",
-            f"{year}-03-31",
-            fallback_mode,
+            primary_col_a=f"{year-1}-12-31",
+            primary_col_b=f"{year}-03-31",
+            fallback_mode=fallback_mode,
         )
+        weights_3_data[f"{year}-12-31-Q4"] = q4_weights
+        weights_3_data[f"{year}-12-31-Q1"] = q1_weights
 
+    weights_3 = pd.DataFrame(weights_3_data, index=df_quarterly.index)
     weights_3 = _finalize_weights(weights_3)
     df_cumulative_3 = _prepare_cumulative_subset(df_cumulative, calendar_type=3)
     df_cumulative_3 = _merge_weights(df_cumulative_3, weights_3)
 
+    split_3_data = {}
     for year in years:
         q2_name = f"{year}Q2"
         q3_name = f"{year}Q3"
@@ -435,14 +510,24 @@ def calculate_quarterly_split(
         w_q2 = f"{year}-06-30-Q2"
         w_q3 = f"{year}-06-30-Q3"
 
-        _split_from_total(df_cumulative_3, col_h1, w_q2, w_q3, q2_name, q3_name)
+        split_3_data[q2_name], split_3_data[q3_name] = _build_split_from_total_series(
+            df_cumulative_3, col_h1, w_q2, w_q3
+        )
 
         col_y = f"{year+1}-12-31"
         col_mid = f"{year+1}-06-30"
         w_q4 = f"{year}-12-31-Q4"
         w_q1 = f"{year}-12-31-Q1"
 
-        _split_from_diff(df_cumulative_3, col_y, col_mid, w_q4, w_q1, q4_name, q1_name)
+        split_3_data[q4_name], split_3_data[q1_name] = _build_split_from_diff_series(
+            df_cumulative_3, col_y, col_mid, w_q4, w_q1
+        )
+
+    if split_3_data:
+        df_cumulative_3 = pd.concat(
+            [df_cumulative_3, pd.DataFrame(split_3_data, index=df_cumulative_3.index)],
+            axis=1,
+        )
 
     cols_to_display_3 = _build_output_columns(
         df_cumulative_3,
@@ -452,32 +537,32 @@ def calculate_quarterly_split(
     df_final3 = df_cumulative_3[cols_to_display_3]
 
     # === 5) 是否日历年 = 4 ===
-    weights_4 = pd.DataFrame()
+    weights_4_data = {}
     for year in years:
-        _set_weight_pair_with_fallback(
-            weights_4,
-            f"{year}-06-30-Q4",
-            f"{year}-06-30-Q1",
+        q4_weights, q1_weights = _build_weight_pair_series(
             df_quarterly,
-            f"{year-1}-12-31",
-            f"{year}-03-31",
-            fallback_mode,
+            primary_col_a=f"{year-1}-12-31",
+            primary_col_b=f"{year}-03-31",
+            fallback_mode=fallback_mode,
         )
+        weights_4_data[f"{year}-06-30-Q4"] = q4_weights
+        weights_4_data[f"{year}-06-30-Q1"] = q1_weights
 
-        _set_weight_pair_with_fallback(
-            weights_4,
-            f"{year}-12-31-Q2",
-            f"{year}-12-31-Q3",
+        q2_weights, q3_weights = _build_weight_pair_series(
             df_quarterly,
-            f"{year}-06-30",
-            f"{year}-09-30",
-            fallback_mode,
+            primary_col_a=f"{year}-06-30",
+            primary_col_b=f"{year}-09-30",
+            fallback_mode=fallback_mode,
         )
+        weights_4_data[f"{year}-12-31-Q2"] = q2_weights
+        weights_4_data[f"{year}-12-31-Q3"] = q3_weights
 
+    weights_4 = pd.DataFrame(weights_4_data, index=df_quarterly.index)
     weights_4 = _finalize_weights(weights_4)
     df_cumulative_4 = _prepare_cumulative_subset(df_cumulative, calendar_type=4)
     df_cumulative_4 = _merge_weights(df_cumulative_4, weights_4)
 
+    split_4_data = {}
     for year in years:
         q4_name = f"{year-1}Q4"
         q1_name = f"{year}Q1"
@@ -488,13 +573,23 @@ def calculate_quarterly_split(
         w_q4 = f"{year}-06-30-Q4"
         w_q1 = f"{year}-06-30-Q1"
 
-        _split_from_total(df_cumulative_4, col_h1, w_q4, w_q1, q4_name, q1_name)
+        split_4_data[q4_name], split_4_data[q1_name] = _build_split_from_total_series(
+            df_cumulative_4, col_h1, w_q4, w_q1
+        )
 
         col_y = f"{year}-12-31"
         w_q2 = f"{year}-12-31-Q2"
         w_q3 = f"{year}-12-31-Q3"
 
-        _split_from_diff(df_cumulative_4, col_y, col_h1, w_q2, w_q3, q2_name, q3_name)
+        split_4_data[q2_name], split_4_data[q3_name] = _build_split_from_diff_series(
+            df_cumulative_4, col_y, col_h1, w_q2, w_q3
+        )
+
+    if split_4_data:
+        df_cumulative_4 = pd.concat(
+            [df_cumulative_4, pd.DataFrame(split_4_data, index=df_cumulative_4.index)],
+            axis=1,
+        )
 
     cols_to_display_4 = _build_output_columns(
         df_cumulative_4,
@@ -504,32 +599,32 @@ def calculate_quarterly_split(
     df_final4 = df_cumulative_4[cols_to_display_4]
 
     # === 6) 是否日历年 = 2 ===
-    weights_2 = pd.DataFrame()
+    weights_2_data = {}
     for year in years:
-        _set_weight_pair_with_fallback(
-            weights_2,
-            f"{year}-06-30-Q3",
-            f"{year}-06-30-Q4",
+        q3_weights, q4_weights = _build_weight_pair_series(
             df_quarterly,
-            f"{year-1}-09-30",
-            f"{year-1}-12-31",
-            fallback_mode,
+            primary_col_a=f"{year-1}-09-30",
+            primary_col_b=f"{year-1}-12-31",
+            fallback_mode=fallback_mode,
         )
+        weights_2_data[f"{year}-06-30-Q3"] = q3_weights
+        weights_2_data[f"{year}-06-30-Q4"] = q4_weights
 
-        _set_weight_pair_with_fallback(
-            weights_2,
-            f"{year}-12-31-Q1",
-            f"{year}-12-31-Q2",
+        q1_weights, q2_weights = _build_weight_pair_series(
             df_quarterly,
-            f"{year}-03-31",
-            f"{year}-06-30",
-            fallback_mode,
+            primary_col_a=f"{year}-03-31",
+            primary_col_b=f"{year}-06-30",
+            fallback_mode=fallback_mode,
         )
+        weights_2_data[f"{year}-12-31-Q1"] = q1_weights
+        weights_2_data[f"{year}-12-31-Q2"] = q2_weights
 
+    weights_2 = pd.DataFrame(weights_2_data, index=df_quarterly.index)
     weights_2 = _finalize_weights(weights_2)
     df_cumulative_2 = _prepare_cumulative_subset(df_cumulative, calendar_type=2)
     df_cumulative_2 = _merge_weights(df_cumulative_2, weights_2)
 
+    split_2_data = {}
     for year in years:
         q3_name = f"{year-1}Q3"
         q4_name = f"{year-1}Q4"
@@ -540,13 +635,23 @@ def calculate_quarterly_split(
         w_q3 = f"{year}-06-30-Q3"
         w_q4 = f"{year}-06-30-Q4"
 
-        _split_from_total(df_cumulative_2, col_h1, w_q3, w_q4, q3_name, q4_name)
+        split_2_data[q3_name], split_2_data[q4_name] = _build_split_from_total_series(
+            df_cumulative_2, col_h1, w_q3, w_q4
+        )
 
         col_y = f"{year}-12-31"
         w_q1 = f"{year}-12-31-Q1"
         w_q2 = f"{year}-12-31-Q2"
 
-        _split_from_diff(df_cumulative_2, col_y, col_h1, w_q1, w_q2, q1_name, q2_name)
+        split_2_data[q1_name], split_2_data[q2_name] = _build_split_from_diff_series(
+            df_cumulative_2, col_y, col_h1, w_q1, w_q2
+        )
+
+    if split_2_data:
+        df_cumulative_2 = pd.concat(
+            [df_cumulative_2, pd.DataFrame(split_2_data, index=df_cumulative_2.index)],
+            axis=1,
+        )
 
     cols_to_display_2 = _build_output_columns(
         df_cumulative_2,
@@ -556,7 +661,14 @@ def calculate_quarterly_split(
     df_final2 = df_cumulative_2[cols_to_display_2]
 
     # === 7) 合并输出 ===
-    df_final_all = pd.concat([df_final1, df_final2, df_final3, df_final4], axis=0, ignore_index=True)
+    prepared_frames = [
+        _prepare_final_frame_for_concat(df)
+        for df in [df_final1, df_final2, df_final3, df_final4]
+        if not df.empty
+    ]
+    if not prepared_frames:
+        prepared_frames = [_prepare_final_frame_for_concat(df) for df in [df_final1, df_final2, df_final3, df_final4]]
+    df_final_all = pd.concat(prepared_frames, axis=0, ignore_index=True)
     return df_final_all
 
 
