@@ -140,6 +140,17 @@ def _na_series(index):
     return pd.Series(pd.NA, index=index)
 
 
+def _get_nonzero_history_mask(df_quarterly):
+    cached = df_quarterly.attrs.get("_nonzero_history_mask")
+    if cached is not None and cached.index.equals(df_quarterly.index):
+        return cached
+
+    numeric = df_quarterly.apply(pd.to_numeric, errors="coerce")
+    mask = (numeric.notna() & (numeric != 0)).any(axis=1)
+    df_quarterly.attrs["_nonzero_history_mask"] = mask
+    return mask
+
+
 def _build_weight_pair_series(
     df_quarterly,
     primary_col_a,
@@ -162,7 +173,9 @@ def _build_weight_pair_series(
         return _na_series(df_quarterly.index), _na_series(df_quarterly.index)
 
     if fallback_mode == "equal_split":
-        half = pd.Series(0.5, index=df_quarterly.index)
+        history_mask = _get_nonzero_history_mask(df_quarterly)
+        half = pd.Series(pd.NA, index=df_quarterly.index, dtype="object")
+        half.loc[history_mask] = 0.5
         return half, half.copy()
 
     resolved_col_a, resolved_col_b = _resolve_previous_year_pair_columns(
@@ -203,7 +216,11 @@ def _set_weight_pair_with_fallback(
         return
 
     if fallback_mode == "equal_split":
-        _set_equal_weight_pair(weights, output_a, output_b)
+        history_mask = _get_nonzero_history_mask(df_quarterly)
+        weights[output_a] = pd.Series(pd.NA, index=df_quarterly.index, dtype="object")
+        weights[output_b] = pd.Series(pd.NA, index=df_quarterly.index, dtype="object")
+        weights.loc[history_mask, output_a] = 0.5
+        weights.loc[history_mask, output_b] = 0.5
         return
 
     resolved_col_a, resolved_col_b = _resolve_previous_year_pair_columns(
