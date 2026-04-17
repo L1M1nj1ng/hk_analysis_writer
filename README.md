@@ -24,6 +24,53 @@
 2. 将行业权重映射到港股个股累计值数据
 3. 按不同财年口径拆成单季度值
 
+## 研究报告工作流
+
+在季度标准化结果、半年频中间表和指标结果都准备好之后，仓库也支持继续自动生成研究报告终稿、验收报告和发布版交付包。
+
+相关脚本位于：
+
+- [`reports/generate_hk_research_report.py`](reports/generate_hk_research_report.py)
+- [`reports/validate_hk_research_report.py`](reports/validate_hk_research_report.py)
+- [`reports/package_hk_release.py`](reports/package_hk_release.py)
+- [`reports/README.md`](reports/README.md)
+
+推荐流程为：
+
+1. 先准备好同一数据根目录下的两套结果：
+   - `参考上一季度/指标结果汇总.xlsx`
+   - `参考上一季度/港股个股.xlsx`
+   - `均分/指标结果汇总.xlsx`
+   - `均分/港股个股.xlsx`
+2. 生成研报初稿、图表、附表、DOCX 与 PDF：
+
+```bash
+python reports/generate_hk_research_report.py \
+  --data-root /path/to/data_root \
+  --output-root /path/to/data_root/研报初稿
+```
+
+3. 对终稿执行验收：
+
+```bash
+python reports/validate_hk_research_report.py \
+  --output-root /path/to/data_root/研报初稿
+```
+
+4. 打包发布版：
+
+```bash
+python reports/package_hk_release.py \
+  --source-dir /path/to/data_root/研报初稿 \
+  --target-dir /path/to/data_root/研报发布版
+```
+
+需要注意：
+
+- 正文中的效率指标默认使用 `TTM` 口径。
+- “量价拆分”特指 `TTM销售净利率` 与 `TTM总资产周转率` 的组合变化。
+- DOCX/PDF 导出依赖本机安装 `pandoc` 与 `xelatex`。
+
 ## 仓库定位
 
 这个仓库当前承担两个角色：
@@ -42,7 +89,8 @@
 
 如果你现在要正式跑一轮，推荐从配置文件开始：
 
-1. 复制并修改 [`configs/project.example.json`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/configs/project.example.json)
+1. 复制并修改 [`configs/project.example.json`](configs/project.example.json)
+   `configs/project.local.json` 仅建议作为本地运行配置，不建议直接纳入版本控制。
 2. 如果是第一次接入新的原始港股 workbook，先填写 `preprocess.raw_workbook`
 3. 如果要运行 `flow`，再填写 `preprocess_a_share.flow_inputs`
 4. 再填写三类后续输入路径：
@@ -112,7 +160,7 @@ python run_pipeline.py --config configs/project.local.json --sections flow,missi
 
 仓库里已经补了一个轻量后处理入口：
 
-- [`run_finalize_outputs.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/run_finalize_outputs.py)
+- [`run_finalize_outputs.py`](run_finalize_outputs.py)
 
 它可以基于已有的 `港股个股.xlsx` 和 `指标结果汇总.xlsx`，直接生成带通道标签的副本。
 
@@ -138,7 +186,7 @@ python run_pipeline.py --config configs/project.local.json --sections flow,missi
 
 对应入口：
 
-- [`run_preprocess_raw_workbook.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/run_preprocess_raw_workbook.py)
+- [`run_preprocess_raw_workbook.py`](run_preprocess_raw_workbook.py)
 
 主要输出：
 
@@ -193,7 +241,7 @@ python run_pipeline.py --config configs/project.local.json --sections flow,missi
 
 对应入口：
 
-- [`run_preprocess_ashare.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/run_preprocess_ashare.py)
+- [`run_preprocess_ashare.py`](run_preprocess_ashare.py)
 
 ## 数据结构分层
 
@@ -484,15 +532,15 @@ flowchart LR
 
 核心入口包括：
 
-- [`run_pipeline.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/run_pipeline.py)
-- [`run_quarterly.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/run_quarterly.py)
-- [`run_stock_quarterly.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/run_stock_quarterly.py)
-- [`run_direct_disclosure.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/run_direct_disclosure.py)
-- [`run_direct_override.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/run_direct_override.py)
-- [`run_derived.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/run_derived.py)
-- [`run_indicators.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/run_indicators.py)
-- [`run_indicator_packaging.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/run_indicator_packaging.py)
-- [`run_finalize_outputs.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/run_finalize_outputs.py)
+- [`run_pipeline.py`](run_pipeline.py)
+- [`run_quarterly.py`](run_quarterly.py)
+- [`run_stock_quarterly.py`](run_stock_quarterly.py)
+- [`run_direct_disclosure.py`](run_direct_disclosure.py)
+- [`run_direct_override.py`](run_direct_override.py)
+- [`run_derived.py`](run_derived.py)
+- [`run_indicators.py`](run_indicators.py)
+- [`run_indicator_packaging.py`](run_indicator_packaging.py)
+- [`run_finalize_outputs.py`](run_finalize_outputs.py)
 
 推荐后续每个季度都优先使用统一 JSON 配置：
 
@@ -506,7 +554,7 @@ flowchart LR
 
 配置模板见：
 
-- [`configs/project.example.json`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/configs/project.example.json)
+- [`configs/project.example.json`](configs/project.example.json)
 
 ### 单任务运行示例
 
@@ -707,9 +755,9 @@ hk_analysis/
 
 后续我们会在此 README 基础上持续更新，重点包括：
 
-1. 优化 [`quarterly_split.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/quarterly_split.py) 的性能 warning，减少大表逐列插入带来的碎片化问题。
+1. 优化 [`quarterly_split.py`](quarterly_split.py) 的性能 warning，减少大表逐列插入带来的碎片化问题。
 2. 继续压缩流量处理逻辑中不同财年口径的重复代码。
-3. 继续扩展 [`direct_disclosure/`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/direct_disclosure) ，把“披露完整季报公司”的识别、直拆和覆盖流程做得更通用。
+3. 继续扩展 [`direct_disclosure/`](direct_disclosure) ，把“披露完整季报公司”的识别、直拆和覆盖流程做得更通用。
 4. 为季报直拆分支补充更稳的输入标准化，例如 `是否日历年` 的格式兼容和更清晰的候选规则说明。
 5. 在合适时机补充数据质量检查和最小化测试。
 6. 等主流程完全稳定后，再考虑将 notebook 和脚本迁移到更清晰的分层目录中。
@@ -719,7 +767,7 @@ hk_analysis/
 如果按“低风险、高收益”的顺序往下做，我建议下一阶段按下面推进：
 
 1. 优化主拆分性能  
-   目标：处理 [`quarterly_split.py`](/Users/administrator/Documents/博士后/研究所/codex/hk_analysis/quarterly_split.py) 当前的 `PerformanceWarning`，让全链路运行更安静也更稳。
+   目标：处理 [`quarterly_split.py`](quarterly_split.py) 当前的 `PerformanceWarning`，让全链路运行更安静也更稳。
 
 2. 季报直拆规则扩展  
    目标：保持当前 `CYT=3` 已落地的前提下，把“候选识别”和“已实现规则”更明确地区分开，并为未来 `CYT=2/4` 预留接口。

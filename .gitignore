@@ -24,3 +24,8 @@ env/
 /data/
 /output/
 /outputs/
+/reports/generated/
+/reports/__pycache__/
+
+# Local configs
+configs/project.local.json
