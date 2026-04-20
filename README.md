@@ -10,7 +10,8 @@
 4. 单季度缺失识别
 5. 半年频整合与直通覆盖
 6. 指标计算
-7. 交付层打包与双通道输出
+7. 指数成分股同比
+8. 交付层打包与双通道输出
 
 整个项目当前围绕三类数据主线组织：
 
@@ -114,7 +115,7 @@ python run_preprocess_raw_workbook.py --config configs/project.local.json --task
 如果你暂时还没有特殊代码季报数据，也可以先只跑目前可用的链路：
 
 ```bash
-python run_pipeline.py --config configs/project.local.json --sections flow,stock,override,missing_cases,derived,halfyear_override,indicators,postprocess
+python run_pipeline.py --config configs/project.local.json --sections flow,stock,override,missing_cases,derived,halfyear_override,indicators,index_indicators,postprocess
 ```
 
 ## 每季度主要修改什么
@@ -139,6 +140,7 @@ python run_pipeline.py --config configs/project.local.json --sections flow,stock
 - `derived` 里需要再次读取原始存量 workbook 的任务，会默认继承 `stock.input_stock`
 - `indicators` 里的年度投资指标也会默认继承 `stock.input_stock`
 - `missing_cases` 用于记录 `flow` 中完全没拆出来、且 `CYT=1` 的公司
+- `index_indicators` 用于计算 `HSI / HSTECH` 成分股的收入与归母净利润同比
 - 所以如果不跑特殊代码分支，通常只需要改前 3 个输入路径和 1 个输出目录
 
 ## 双通道输出命名
@@ -167,12 +169,52 @@ python run_pipeline.py --config configs/project.local.json --sections flow,stock
 而当前正式的交付层入口是：
 
 - [`run_postprocess.py`](run_postprocess.py)
+- [`run_index_yoy.py`](run_index_yoy.py)
 
 它负责三类正式输出任务：
 
 - 生成基础版 `港股个股.xlsx`
 - 生成基础版 `指标结果汇总.xlsx`
 - 在刷新基础版之后，再同步生成带通道标签的副本
+
+## 恒指 / 恒科同比
+
+仓库当前支持单独计算：
+
+- 恒生指数（`HSI`）成分股的半年营业收入同比
+- 恒生科技指数（`HSTECH`）成分股的半年营业收入同比
+- 恒生指数（`HSI`）成分股的半年归母净利润同比
+- 恒生科技指数（`HSTECH`）成分股的半年归母净利润同比
+
+对应入口：
+
+- [`run_index_yoy.py`](run_index_yoy.py)
+
+当前规则是：
+
+1. 先读取 `HSI` / `HSTECH` 成分股名单，并按需要剔除显式排除代码
+2. 先检查名单中的代码是否都已进入半年频个股结果
+3. 若存在缺失成分股：
+   - 读取 `恒生指数成分股.xlsx` / `恒生科技指数成份股.xlsx`
+   - 先做 `原始输入检查`
+   - 再做 `路由检查`
+     - 有效 `03-31 / 09-30` 季报披露的股票优先走 `direct`
+     - 其余再按 `CYT` 走普通补处理
+   - 先生成：
+     - `指数缺失成分股_路由检查.xlsx`
+     - `指数补处理_半年营业收入.xlsx`
+     - `指数补处理_半年归母净利润.xlsx`
+     - `指数专用_半年营业收入.xlsx`
+     - `指数专用_半年归母净利润.xlsx`
+4. 再对“指数专用半年频表”做最终匹配检查
+5. 只有全部匹配通过后，才继续输出指数同比结果 workbook；否则只保留检查文件，不继续正式计算
+
+指数同比本身沿用现有行业同比口径：
+
+- 逐期做共同样本过滤
+- 先汇总成分股
+- 再计算同比
+- 这意味着每个同比时点内部使用的是共同样本，但不同年份的同比时点样本池不必固定一致
 
 ## 首次接新底稿
 
@@ -566,6 +608,7 @@ flowchart LR
 - `derived`：季度结果生成半年频中间表
 - `halfyear_override`：对 `missing_cases` 中的公司补半年频
 - `indicators`：同比、利润率、ROE、周转率和年度投资指标
+- `index_indicators`：恒指/恒科成分股同比（带硬门槛匹配检查）
 - `postprocess`：生成 `港股个股.xlsx`、`指标结果汇总.xlsx` 及带标签副本
 
 配置模板见：
@@ -659,7 +702,8 @@ python run_pipeline.py --config configs/project.example.json --sections stock
 8. `derived`
 9. `halfyear_override`
 10. `indicators`
-11. `postprocess`
+11. `index_indicators`
+12. `postprocess`
 
 ### 推荐季度工作流
 
@@ -673,8 +717,9 @@ python run_pipeline.py --config configs/project.example.json --sections stock
 6. 跑 `derived`，生成半年频中间表
 7. 跑 `halfyear_override`，补半年频空值
 8. 跑 `indicators`，生成同比与比率指标
-9. 跑 `postprocess`，刷新 `港股个股.xlsx`、`指标结果汇总.xlsx` 及带标签副本
-10. 抽样检查输出结果和覆盖审计表
+9. 跑 `index_indicators`，生成恒指/恒科同比，或在成分股缺失时输出匹配检查名单
+10. 跑 `postprocess`，刷新 `港股个股.xlsx`、`指标结果汇总.xlsx` 及带标签副本
+11. 抽样检查输出结果和覆盖审计表
 
 对于包含季报直拆修正的指标，当前推荐的执行顺序是：
 
@@ -686,7 +731,8 @@ python run_pipeline.py --config configs/project.example.json --sections stock
 6. 使用最终修正季度结果进入半年聚合
 7. 运行 `run_halfyear_override.py`，补半年频空值
 8. 运行 `run_indicators.py`，生成指标单表
-9. 运行 `run_postprocess.py`，刷新最终交付 workbook
+9. 运行 `run_index_yoy.py`，生成指数同比结果或输出匹配检查
+10. 运行 `run_postprocess.py`，刷新最终交付 workbook
 
 如果你已经把路径都写进配置文件，当前更顺手的方式会变成：
 

@@ -8,6 +8,7 @@ from run_direct_disclosure import run_direct_disclosure_task
 from run_direct_override import run_direct_override_task
 from run_halfyear_override import run_halfyear_override_task
 from run_indicators import run_indicator_task
+from run_index_yoy import run_index_yoy_task
 from run_missing_cases import run_missing_cases_task
 from run_postprocess import run_postprocess_task
 from run_quarterly import run_flow_task
@@ -25,6 +26,7 @@ SECTION_RUNNERS = {
     "derived": run_derived_task,
     "halfyear_override": run_halfyear_override_task,
     "indicators": run_indicator_task,
+    "index_indicators": run_index_yoy_task,
     "postprocess": run_postprocess_task,
 }
 DEFAULT_SECTION_ORDER = [
@@ -38,6 +40,7 @@ DEFAULT_SECTION_ORDER = [
     "derived",
     "halfyear_override",
     "indicators",
+    "index_indicators",
     "postprocess",
 ]
 

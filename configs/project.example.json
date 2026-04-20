@@ -316,6 +316,27 @@
       }
     }
   },
+  "index_indicators": {
+    "_comment": "指数同比支线：先检查 HSI/HSTECH 成分股是否都已进入半年频个股结果；若缺失则结合单独原始财务数据做补处理、路由检查，再进行最终硬门槛校验。",
+    "tasks": {
+      "hsi_hstech_yoy": {
+        "_comment": "当前采用成分股汇总口径，不使用权重。input_revenue_halfyear / input_profit_halfyear 建议直接指向 halfyear_override 之后的半年频个股表。若缺失成分股存在，则会先读取 HSI/HSTECH 单独原始数据并做补处理。",
+        "input_constituents_workbook": "/path/to/HSI_HSTECH_成分股名单.xlsx",
+        "input_revenue_halfyear_relative": "halfyear_override/半年营业收入_final.xlsx",
+        "input_profit_halfyear_relative": "halfyear_override/半年归母净利润_final.xlsx",
+        "input_hsi_raw_workbook": "/path/to/恒生指数成分股.xlsx",
+        "input_hstech_raw_workbook": "/path/to/恒生科技指数成份股.xlsx",
+        "exclude_codes": "0823.HK",
+        "output_routing_check_relative": "index_indicators/指数缺失成分股_路由检查.xlsx",
+        "output_supplement_revenue_halfyear_relative": "index_indicators/指数补处理_半年营业收入.xlsx",
+        "output_supplement_profit_halfyear_relative": "index_indicators/指数补处理_半年归母净利润.xlsx",
+        "output_index_revenue_halfyear_relative": "index_indicators/指数专用_半年营业收入.xlsx",
+        "output_index_profit_halfyear_relative": "index_indicators/指数专用_半年归母净利润.xlsx",
+        "output_match_check_relative": "index_indicators/恒生指数及恒生科技指数_成分股匹配检查.xlsx",
+        "output_workbook_relative": "index_indicators/恒生指数及恒生科技指数_同比.xlsx"
+      }
+    }
+  },
   "postprocess": {
     "_comment": "最终交付层：生成港股个股 workbook、指标汇总 workbook，并同时产出带通道标签的副本。",
     "tasks": {
