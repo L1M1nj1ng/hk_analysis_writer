@@ -90,30 +90,37 @@ def identify_direct_disclosure_candidates_from_frame(
     for _, row in df_standardized.iterrows():
         code = row.get(code_col)
         cyt = row.get(cyt_col)
-        available_years: list[int] = []
+        complete_years: list[int] = []
+        rebuildable_years: list[int] = []
 
         if allowed_codes and code not in allowed_codes:
             continue
 
         if pd.notna(code) and pd.notna(cyt) and int(cyt) in supported_cyt:
             for year in report_years:
-                required_cols = [
-                    f"{year}-03-31",
-                    f"{year}-06-30",
-                    f"{year}-09-30",
-                    f"{year}-12-31",
-                ]
-                if all(
-                    col in df_standardized.columns and _is_effective_value(row.get(col))
-                    for col in required_cols
-                ):
-                    available_years.append(year)
+                q1_col = f"{year}-03-31"
+                h1_col = f"{year}-06-30"
+                q3_col = f"{year}-09-30"
+                fy_col = f"{year}-12-31"
+
+                q1_ok = q1_col in df_standardized.columns and _is_effective_value(row.get(q1_col))
+                h1_ok = h1_col in df_standardized.columns and _is_effective_value(row.get(h1_col))
+                q3_ok = q3_col in df_standardized.columns and _is_effective_value(row.get(q3_col))
+                fy_ok = fy_col in df_standardized.columns and _is_effective_value(row.get(fy_col))
+
+                if q1_ok and h1_ok and q3_ok and fy_ok:
+                    complete_years.append(year)
+
+                if q1_ok or (q1_ok and h1_ok) or (h1_ok and q3_ok) or (q3_ok and fy_ok):
+                    rebuildable_years.append(year)
 
         summary_row = {col: row.get(col) for col in resolved_info_cols}
-        summary_row["支持直拆"] = bool(available_years)
+        summary_row["支持直拆"] = bool(rebuildable_years)
         summary_row["支持规则"] = f"CYT{int(cyt)}" if pd.notna(cyt) and int(cyt) in supported_cyt else pd.NA
-        summary_row["完整披露年度数"] = len(available_years)
-        summary_row["完整披露年度"] = ",".join(map(str, available_years)) if available_years else ""
+        summary_row["完整披露年度数"] = len(complete_years)
+        summary_row["完整披露年度"] = ",".join(map(str, complete_years)) if complete_years else ""
+        summary_row["可重建年度数"] = len(rebuildable_years)
+        summary_row["可重建年度"] = ",".join(map(str, rebuildable_years)) if rebuildable_years else ""
         summary_rows.append(summary_row)
 
     return pd.DataFrame(summary_rows)
@@ -171,26 +178,34 @@ def _rebuild_cyt3_year(row: pd.Series, report_year: int) -> tuple[dict[str, obje
     q3_report = row.get(f"{report_year}-09-30")
     fy_report = row.get(f"{report_year}-12-31")
 
-    if not all(_is_effective_value(value) for value in [q1_report, h1_report, q3_report, fy_report]):
-        return None
-
     base_year = report_year - 1
     q2_name = f"{base_year}Q2"
     q3_name = f"{base_year}Q3"
     q4_name = f"{base_year}Q4"
     next_q1_name = f"{report_year}Q1"
 
-    q2_value = q1_report
-    q3_value = h1_report - q1_report
-    q4_value = q3_report - h1_report
-    next_q1_value = fy_report - q3_report
+    rebuilt: dict[str, object] = {}
+    q2_value = pd.NA
+    q3_value = pd.NA
+    q4_value = pd.NA
+    next_q1_value = pd.NA
 
-    rebuilt = {
-        q2_name: q2_value,
-        q3_name: q3_value,
-        q4_name: q4_value,
-        next_q1_name: next_q1_value,
-    }
+    if _is_effective_value(q1_report):
+        q2_value = q1_report
+        rebuilt[q2_name] = q2_value
+    if _is_effective_value(q1_report) and _is_effective_value(h1_report):
+        q3_value = h1_report - q1_report
+        rebuilt[q3_name] = q3_value
+    if _is_effective_value(h1_report) and _is_effective_value(q3_report):
+        q4_value = q3_report - h1_report
+        rebuilt[q4_name] = q4_value
+    if _is_effective_value(q3_report) and _is_effective_value(fy_report):
+        next_q1_value = fy_report - q3_report
+        rebuilt[next_q1_name] = next_q1_value
+
+    if not rebuilt:
+        return None
+
     validation = {
         "报告年度": report_year,
         "规则": "CYT3",

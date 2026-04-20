@@ -15,7 +15,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-DEFAULT_INFO_COLS = ["代码", "二级行业", "是否日历年"]
+REQUIRED_INFO_COLS = ["代码", "二级行业", "是否日历年"]
+OPTIONAL_INFO_COLS = ["证券", "一级行业", "风格"]
+DEFAULT_INFO_COLS = REQUIRED_INFO_COLS + OPTIONAL_INFO_COLS
 SUPPORTED_CALENDAR_TYPES = (1, 2, 3, 4)
 REPORT_DATE_TO_QUARTER = {
     1: {"06-30": (0, 2), "12-31": (0, 4)},
@@ -43,10 +45,19 @@ def load_stock_input(input_stock: str | Path, sheet_name: str) -> pd.DataFrame:
     return pd.read_excel(input_stock, sheet_name=sheet_name)
 
 
-def _validate_stock_columns(df_stock: pd.DataFrame, info_cols: list[str]) -> None:
-    missing_cols = [col for col in info_cols if col not in df_stock.columns]
+def _validate_stock_columns(df_stock: pd.DataFrame, required_info_cols: list[str]) -> None:
+    missing_cols = [col for col in required_info_cols if col not in df_stock.columns]
     if missing_cols:
         raise ValueError(f"Missing required stock-data columns: {missing_cols}")
+
+
+def _resolve_info_cols(
+    df_stock: pd.DataFrame,
+    info_cols: list[str] | None = None,
+) -> list[str]:
+    if info_cols is not None:
+        return [col for col in info_cols if col in df_stock.columns]
+    return REQUIRED_INFO_COLS + [col for col in OPTIONAL_INFO_COLS if col in df_stock.columns]
 
 
 def _standardize_date_columns(df_stock: pd.DataFrame, info_cols: list[str]) -> pd.DataFrame:
@@ -182,8 +193,8 @@ def calculate_stock_quarterly_from_frame(
     info_cols: list[str] | None = None,
 ) -> pd.DataFrame:
     """Standardize stock-data rows into a quarterly panel."""
-    info_cols = list(info_cols or DEFAULT_INFO_COLS)
-    _validate_stock_columns(df_stock, info_cols)
+    _validate_stock_columns(df_stock, REQUIRED_INFO_COLS)
+    info_cols = _resolve_info_cols(df_stock, info_cols)
 
     df_standardized = _standardize_date_columns(df_stock, info_cols)
     df_standardized["是否日历年"] = pd.to_numeric(df_standardized["是否日历年"], errors="coerce")
@@ -254,9 +265,9 @@ def calculate_stock_report_view_from_frame(
     source should be relabeled to quarter tags like Q2/Q4, but should not be
     interpolated into a full quarterly panel.
     """
-    info_cols = list(info_cols or DEFAULT_INFO_COLS)
+    _validate_stock_columns(df_stock, REQUIRED_INFO_COLS)
+    info_cols = _resolve_info_cols(df_stock, info_cols)
     report_date_to_quarter = dict(report_date_to_quarter or REPORT_ONLY_DATE_TO_QUARTER)
-    _validate_stock_columns(df_stock, info_cols)
 
     df_standardized = _standardize_date_columns(df_stock, info_cols)
     report_date_cols = _get_report_date_columns(df_standardized, info_cols)
