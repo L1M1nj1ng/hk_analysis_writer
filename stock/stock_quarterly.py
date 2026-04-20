@@ -40,9 +40,50 @@ def safe_interpolate_with_zero_edge(row: pd.Series) -> np.ndarray:
     return pd.Series(values).interpolate(method="linear", limit_direction="both").to_numpy()
 
 
+def _standardize_raw_stock_columns(df_stock: pd.DataFrame) -> pd.DataFrame:
+    rename_map = {}
+    if "证券代码" in df_stock.columns and "代码" not in df_stock.columns:
+        rename_map["证券代码"] = "代码"
+    if "证券名称" in df_stock.columns and "证券" not in df_stock.columns:
+        rename_map["证券名称"] = "证券"
+    return df_stock.rename(columns=rename_map)
+
+
+def _load_metadata_table(input_stock: str | Path) -> pd.DataFrame | None:
+    try:
+        df_meta = pd.read_excel(input_stock, sheet_name="表")
+    except Exception:
+        return None
+
+    df_meta = _standardize_raw_stock_columns(df_meta)
+    if "代码" not in df_meta.columns:
+        return None
+
+    keep_cols = [col for col in ["代码", "证券", "一级行业", "二级行业", "风格"] if col in df_meta.columns]
+    if not keep_cols:
+        return None
+
+    return df_meta[keep_cols].drop_duplicates(subset=["代码"])
+
+
+def _merge_missing_metadata(df_stock: pd.DataFrame, df_meta: pd.DataFrame | None) -> pd.DataFrame:
+    if df_meta is None or "代码" not in df_stock.columns:
+        return df_stock
+
+    needs_merge = [col for col in ["证券", "一级行业", "二级行业", "风格"] if col not in df_stock.columns]
+    if not needs_merge:
+        return df_stock
+
+    merged = df_stock.merge(df_meta[["代码"] + [col for col in needs_merge if col in df_meta.columns]], on="代码", how="left")
+    return merged
+
+
 def load_stock_input(input_stock: str | Path, sheet_name: str) -> pd.DataFrame:
-    """Load the point-in-time source table from Excel."""
-    return pd.read_excel(input_stock, sheet_name=sheet_name)
+    """Load the point-in-time source table from Excel and enrich missing metadata from 表."""
+    df_stock = pd.read_excel(input_stock, sheet_name=sheet_name)
+    df_stock = _standardize_raw_stock_columns(df_stock)
+    df_meta = _load_metadata_table(input_stock)
+    return _merge_missing_metadata(df_stock, df_meta)
 
 
 def _validate_stock_columns(df_stock: pd.DataFrame, required_info_cols: list[str]) -> None:
