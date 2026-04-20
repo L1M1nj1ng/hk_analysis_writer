@@ -307,10 +307,13 @@
 推荐顺序是：
 
 1. `flow`
-2. `missing_cases`
-3. `derived`
-4. `halfyear_override`
-5. `indicators`
+2. `direct_disclosure`
+3. `override`
+4. `missing_cases`
+5. `derived`
+6. `halfyear_override`
+7. `indicators`
+8. `postprocess`
 
 ## 推荐代码组织
 
@@ -344,6 +347,8 @@ hk_analysis/
 
 ### 当前实现
 
+- `postprocess/company_workbook.py`
+- `run_postprocess.py`
 - `postprocess/indicator_packaging.py`
 - `run_indicator_packaging.py`
 - `postprocess/final_outputs.py`
@@ -359,6 +364,16 @@ hk_analysis/
 - `均分/指标结果汇总_均分.xlsx`
 
 这样即使文件被单独拷出原目录，也不会丢失通道信息。
+
+当前正式推荐的交付层职责拆分是：
+
+- `run_postprocess.py`
+  - 生成基础版 `港股个股.xlsx`
+  - 生成基础版 `指标结果汇总.xlsx`
+  - 同步生成带通道标签的副本
+- `run_finalize_outputs.py`
+  - 仅作为轻量补副本工具使用
+  - 适合已有基础文件时快速补标签，不再作为完整交付主入口
 
 ## 指标计算层
 

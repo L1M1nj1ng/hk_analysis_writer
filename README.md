@@ -6,11 +6,11 @@
 
 1. 原始 workbook 预处理
 2. A股季度历史预处理与可支撑性检查
-3. 原始数据标准化
+3. 原始数据标准化与特殊样本覆盖
 4. 单季度缺失识别
-5. 特殊样本季报直拆与覆盖
-6. 半年频整合与直通覆盖
-7. 指标计算
+5. 半年频整合与直通覆盖
+6. 指标计算
+7. 交付层打包与双通道输出
 
 整个项目当前围绕三类数据主线组织：
 
@@ -114,7 +114,7 @@ python run_preprocess_raw_workbook.py --config configs/project.local.json --task
 如果你暂时还没有特殊代码季报数据，也可以先只跑目前可用的链路：
 
 ```bash
-python run_pipeline.py --config configs/project.local.json --sections flow,missing_cases,stock,derived,indicators
+python run_pipeline.py --config configs/project.local.json --sections flow,stock,override,missing_cases,derived,halfyear_override,indicators,postprocess
 ```
 
 ## 每季度主要修改什么
@@ -163,6 +163,16 @@ python run_pipeline.py --config configs/project.local.json --sections flow,missi
 - [`run_finalize_outputs.py`](run_finalize_outputs.py)
 
 它可以基于已有的 `港股个股.xlsx` 和 `指标结果汇总.xlsx`，直接生成带通道标签的副本。
+
+而当前正式的交付层入口是：
+
+- [`run_postprocess.py`](run_postprocess.py)
+
+它负责三类正式输出任务：
+
+- 生成基础版 `港股个股.xlsx`
+- 生成基础版 `指标结果汇总.xlsx`
+- 在刷新基础版之后，再同步生成带通道标签的副本
 
 ## 首次接新底稿
 
@@ -537,8 +547,11 @@ flowchart LR
 - [`run_stock_quarterly.py`](run_stock_quarterly.py)
 - [`run_direct_disclosure.py`](run_direct_disclosure.py)
 - [`run_direct_override.py`](run_direct_override.py)
+- [`run_missing_cases.py`](run_missing_cases.py)
 - [`run_derived.py`](run_derived.py)
+- [`run_halfyear_override.py`](run_halfyear_override.py)
 - [`run_indicators.py`](run_indicators.py)
+- [`run_postprocess.py`](run_postprocess.py)
 - [`run_indicator_packaging.py`](run_indicator_packaging.py)
 - [`run_finalize_outputs.py`](run_finalize_outputs.py)
 
@@ -549,8 +562,11 @@ flowchart LR
 - `stock`：存量数据处理
 - `direct_disclosure`：特殊代码季报直拆
 - `override`：直拆结果覆盖回主流程结果
+- `missing_cases`：识别 `CYT=1` 且单季度整行全空的公司
 - `derived`：季度结果生成半年频中间表
+- `halfyear_override`：对 `missing_cases` 中的公司补半年频
 - `indicators`：同比、利润率、ROE、周转率和年度投资指标
+- `postprocess`：生成 `港股个股.xlsx`、`指标结果汇总.xlsx` 及带标签副本
 
 配置模板见：
 
@@ -633,12 +649,17 @@ python run_pipeline.py --config configs/project.example.json --sections stock
 
 当前 `run_pipeline.py` 的标准 section 顺序已经扩展为：
 
-1. `flow`
-2. `stock`
-3. `direct_disclosure`
-4. `override`
-5. `derived`
-6. `indicators`
+1. `preprocess`
+2. `preprocess_a_share`
+3. `flow`
+4. `stock`
+5. `direct_disclosure`
+6. `override`
+7. `missing_cases`
+8. `derived`
+9. `halfyear_override`
+10. `indicators`
+11. `postprocess`
 
 ### 推荐季度工作流
 
@@ -648,9 +669,12 @@ python run_pipeline.py --config configs/project.example.json --sections stock
 2. 跑 `flow`，生成通用单季结果
 3. 跑 `stock`，生成净资产和资本开支视图
 4. 如果当期有特殊代码季报数据，再跑 `direct_disclosure` 和 `override`
-5. 跑 `derived`，生成半年频中间表
-6. 跑 `indicators`，生成同比与比率指标
-7. 抽样检查输出结果和覆盖审计表
+5. 跑 `missing_cases`，记录 `CYT=1` 且单季度整行全空的公司
+6. 跑 `derived`，生成半年频中间表
+7. 跑 `halfyear_override`，补半年频空值
+8. 跑 `indicators`，生成同比与比率指标
+9. 跑 `postprocess`，刷新 `港股个股.xlsx`、`指标结果汇总.xlsx` 及带标签副本
+10. 抽样检查输出结果和覆盖审计表
 
 对于包含季报直拆修正的指标，当前推荐的执行顺序是：
 
@@ -658,13 +682,17 @@ python run_pipeline.py --config configs/project.example.json --sections stock
 2. 运行 `run_direct_disclosure.py`，生成特殊样本季度结果和回加校验表
 3. 人工确认校验表通过
 4. 运行 `run_direct_override.py`，生成最终修正季度结果和覆盖审计表
-5. 使用最终修正季度结果进入半年聚合和指标计算
+5. 运行 `run_missing_cases.py`，识别最终季度结果中仍然完全失效的 `CYT=1` 公司
+6. 使用最终修正季度结果进入半年聚合
+7. 运行 `run_halfyear_override.py`，补半年频空值
+8. 运行 `run_indicators.py`，生成指标单表
+9. 运行 `run_postprocess.py`，刷新最终交付 workbook
 
 如果你已经把路径都写进配置文件，当前更顺手的方式会变成：
 
 1. 修改配置文件中的三个输入路径
 2. 运行 `run_pipeline.py --config ...`
-3. 检查输出和覆盖审计表
+3. 检查输出、覆盖审计表和最终交付 workbook
 
 ### notebook 方式
 

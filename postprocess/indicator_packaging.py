@@ -1,12 +1,14 @@
 from __future__ import annotations
 
-from pathlib import Path
 import re
+from pathlib import Path
 
 import pandas as pd
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
+
+from postprocess.final_outputs import copy_labeled_output
 
 
 INDICATOR_FILE_ORDER = [
@@ -144,7 +146,11 @@ def write_indicator_sheet(workbook: Workbook, df: pd.DataFrame, sheet_name: str)
     ws.auto_filter.ref = ws.dimensions
 
 
-def package_indicator_workbook(input_dir: str | Path, output_path: str | Path) -> dict:
+def package_indicator_workbook(
+    input_dir: str | Path,
+    output_path: str | Path,
+    channel_label: str | None = None,
+) -> dict:
     files = list_indicator_files(input_dir)
     if not files:
         raise FileNotFoundError(f"未在目录中找到可打包的指标文件: {input_dir}")
@@ -166,8 +172,11 @@ def package_indicator_workbook(input_dir: str | Path, output_path: str | Path) -
     output.parent.mkdir(parents=True, exist_ok=True)
     workbook.save(output)
 
-    return {
+    result = {
         "output_path": str(output),
         "sheet_count": len(included_files),
         "sheets": included_files,
     }
+    if channel_label:
+        result["labeled_output_path"] = copy_labeled_output(output, channel_label=channel_label)
+    return result

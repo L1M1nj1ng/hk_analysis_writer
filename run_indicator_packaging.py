@@ -1,9 +1,6 @@
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
-
-from postprocess.final_outputs import build_labeled_filename
 from postprocess.indicator_packaging import package_indicator_workbook
 
 
@@ -32,17 +29,15 @@ def build_parser() -> argparse.ArgumentParser:
 def main():
     parser = build_parser()
     args = parser.parse_args()
-    output_path = args.output_path
-    if args.channel_label:
-        output = Path(args.output_path)
-        output_path = str(output.with_name(build_labeled_filename(output.name, args.channel_label)))
-
     result = package_indicator_workbook(
         input_dir=args.input_dir,
-        output_path=output_path,
+        output_path=args.output_path,
+        channel_label=args.channel_label,
     )
     print(f"Done: {result['output_path']}")
     print(f"Sheets: {result['sheet_count']}")
+    if result.get("labeled_output_path"):
+        print(f"Labeled output: {result['labeled_output_path']}")
     print("Included:")
     for name in result["sheets"]:
         print(f"- {name}")
