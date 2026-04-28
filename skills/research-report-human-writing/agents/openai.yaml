@@ -1,0 +1,3 @@
+display_name: Research Report Human Writing
+short_description: Polish Chinese equity research prose and align it to established broker house style without changing data or conclusions.
+default_prompt: Polish the report into a formal Chinese broker-note voice, and when helpful align it to the established house style while preserving all data, indicator scope, and headline conclusions.

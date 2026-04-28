@@ -36,6 +36,13 @@
 - [`reports/package_hk_release.py`](reports/package_hk_release.py)
 - [`reports/README.md`](reports/README.md)
 
+如果需要在逻辑、图表和数据口径锁定之后再做终稿润色，仓库内还提供了一版面向中文券商研报的写作 skill：
+
+- [`skills/research-material-logic-sanitizer/SKILL.md`](skills/research-material-logic-sanitizer/SKILL.md)
+- [`skills/research-report-human-writing/SKILL.md`](skills/research-report-human-writing/SKILL.md)
+
+其中，`research-material-logic-sanitizer` 用于把路演材料、会议纪要、录音转写等非标准材料先做逻辑筛选和表达降级；`research-report-human-writing` 用于在研究逻辑已经确认后做终稿语言润色。
+
 推荐流程为：
 
 1. 先准备好同一数据根目录下的两套结果：
