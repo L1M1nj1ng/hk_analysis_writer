@@ -1,0 +1,3 @@
+display_name: Research Material Logic Sanitizer
+short_description: Turn roadshow decks, transcripts, and informal research materials into report-safe logic while filtering subjective or unverifiable language.
+default_prompt: Extract the useful research logic from these materials, classify what can enter a formal Chinese broker report, downgrade unsupported views, and list what should stay out of the report.
